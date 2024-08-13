@@ -118,6 +118,17 @@ If combined with the '\-\-full-path' option, '**' can be used to match multiple 
 .B \-\-regex
 Perform a regular-expression based search (default). This can be used to override --glob.
 .TP
+.B \-\-pcre
+Use the pcre2 regex engine.
+This allows you to use features like backreferences and lookarounds.
+See
+.BR pcre2pattern (3)
+for syntax.
+
+This requires that fd was compiled with the
+.I pcre
+feature enabled.
+.TP
 .B \-F, \-\-fixed\-strings
 Treat the pattern as a literal string instead of a regular expression. Note that this also
 performs substring comparison. If you want to match on an exact filename, consider using '\-\-glob'
