@@ -691,6 +691,8 @@ Or via [Winget](https://learn.microsoft.com/en-us/windows/package-manager/):
 winget install sharkdp.fd
 ```
 
+After Scoop, Chocolatey, or Winget install, open a **new** terminal so `PATH` picks up the `fd` shim.
+
 ### On GuixOS
 
 You can install [the fd package](https://packages.guix.gnu.org/packages/fd/) from the official repo:
