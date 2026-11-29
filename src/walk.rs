@@ -541,7 +541,7 @@ impl WorkerState {
 
                 // Filter out unwanted sizes if it is a file and we have been given size constraints.
                 if !config.size_constraints.is_empty() {
-                    if entry_path.is_file() {
+                    if is_file_entry(&entry) {
                         if let Some(metadata) = entry.metadata() {
                             let file_size = metadata.len();
                             if config
@@ -705,6 +705,16 @@ fn search_str_for_entry<'a>(
     }
 }
 
+/// Returns whether `entry` is a regular file, using the walker's cached `file_type()`
+/// to avoid an extra `stat` syscall for non-symlinks, and falling back to `Path::is_file`
+/// only for symlinks or unknown file types.
+fn is_file_entry(entry: &DirEntry) -> bool {
+    match entry.file_type() {
+        Some(ft) => ft.is_file() || (ft.is_symlink() && entry.path().is_file()),
+        None => entry.path().is_file(),
+    }
+}
+
 /// Recursively scan the given search path for files / pathnames matching the patterns.
 ///
 /// If the `--exec` argument was supplied, this will create a thread pool for executing
@@ -716,7 +726,10 @@ pub fn scan(paths: &[PathBuf], patterns: Patterns, config: Config) -> Result<Exi
 
 #[cfg(test)]
 mod tests {
-    use super::search_str_for_entry;
+    use super::{is_file_entry, search_str_for_entry};
+    use crate::dir_entry::DirEntry;
+    use ignore::WalkBuilder;
+    use std::fs;
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -768,5 +781,34 @@ mod tests {
             search_str_for_entry(Path::new("foo"), None),
             PathBuf::from("foo")
         );
+    }
+
+    #[test]
+    fn is_file_entry_uses_walker_file_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("file.txt");
+        let subdir_path = dir.path().join("subdir");
+        fs::write(&file_path, b"hello").unwrap();
+        fs::create_dir(&subdir_path).unwrap();
+
+        let entries: Vec<DirEntry> = WalkBuilder::new(dir.path())
+            .build()
+            .filter_map(Result::ok)
+            .map(DirEntry::normal)
+            .collect();
+
+        let file_entry = entries
+            .iter()
+            .find(|e| e.path() == file_path)
+            .expect("file entry should exist");
+        let dir_entry = entries
+            .iter()
+            .find(|e| e.path() == subdir_path)
+            .expect("dir entry should exist");
+
+        assert!(file_entry.file_type().is_some_and(|ft| ft.is_file()));
+        assert!(dir_entry.file_type().is_some_and(|ft| ft.is_dir()));
+        assert!(is_file_entry(file_entry));
+        assert!(!is_file_entry(dir_entry));
     }
 }
