@@ -3357,3 +3357,30 @@ fn test_sanitize_recursive_link_msg() {
         "[fd error]: File system loop found: ./loop/foo\\x1Bb points to an ancestor ./loop",
     );
 }
+
+#[test]
+fn test_size_symlinks() {
+    let mut te = TestEnv::new(&["subdir"], &[]);
+
+    create_file_with_size(te.test_root().join("11_bytes.foo"), 11);
+    te.create_symlink("11_bytes.foo", "link_to_file")
+        .expect("failed to create file symlink");
+    te.create_symlink("subdir", "link_to_dir")
+        .expect("failed to create dir symlink");
+
+    // Without --follow, symlinks are not regular files so --size skips them.
+    te.assert_output(&["", "--size", "+0B"], "11_bytes.foo");
+    te.assert_output(&["", "--size", "11B"], "11_bytes.foo");
+
+    // With --follow, symlinks to regular files are followed and matched by target size.
+    te.assert_output(
+        &["", "--follow", "--size", "+0B"],
+        "11_bytes.foo
+        link_to_file",
+    );
+    te.assert_output(
+        &["", "--follow", "--size", "11B"],
+        "11_bytes.foo
+        link_to_file",
+    );
+}
