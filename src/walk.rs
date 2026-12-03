@@ -541,7 +541,7 @@ impl WorkerState {
 
                 // Filter out unwanted sizes if it is a file and we have been given size constraints.
                 if !config.size_constraints.is_empty() {
-                    if entry_path.is_file() {
+                    if entry.file_type().is_some_and(|t| t.is_file()) {
                         if let Some(metadata) = entry.metadata() {
                             let file_size = metadata.len();
                             if config
