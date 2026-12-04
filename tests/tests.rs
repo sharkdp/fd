@@ -1040,6 +1040,36 @@ fn test_global_ignore() {
 }
 
 #[cfg(not(windows))]
+#[test]
+fn test_global_ignore_absolute_path() {
+    let te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);
+    let abs_one = te.test_root().join("one");
+    let te = te.global_ignore_file(&abs_one.to_string_lossy());
+    te.assert_output(
+        &[],
+        "a.foo
+    e1 e2
+    symlink",
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn test_global_ignore_absolute_path_outside_cwd() {
+    let outside = tempfile::tempdir().expect("outside directory");
+    fs::create_dir(outside.path().join("skip")).expect("skip directory");
+    fs::File::create(outside.path().join("skip/file")).expect("skipped file");
+    fs::File::create(outside.path().join("keep")).expect("kept file");
+
+    let te =
+        TestEnv::new(&[], &[]).global_ignore_file(&outside.path().join("skip").to_string_lossy());
+    te.assert_output(
+        &[".", outside.path().to_str().expect("utf-8 search path")],
+        &format!("{}/keep", outside.path().display()),
+    );
+}
+
+#[cfg(not(windows))]
 #[test_case("--unrestricted", ".hidden.foo
 a.foo
 fdignored.foo
