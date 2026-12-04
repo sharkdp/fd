@@ -371,7 +371,8 @@ impl WorkerState {
         {
             let global_ignore_file = basedirs.config_dir().join("fd").join("ignore");
             if global_ignore_file.is_file() {
-                let result = builder.add_ignore(global_ignore_file);
+                let prepared = crate::global_ignore::prepare(&global_ignore_file);
+                let result = builder.add_ignore(prepared.path());
                 match result {
                     Some(ignore::Error::Partial(_)) => (),
                     Some(err) => {

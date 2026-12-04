@@ -11,6 +11,7 @@ mod filesystem;
 mod filetypes;
 mod filter;
 mod fmt;
+mod global_ignore;
 mod hyperlink;
 mod output;
 mod patterns;
