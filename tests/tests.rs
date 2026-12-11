@@ -2155,6 +2155,50 @@ fn test_exec_no_extension_placeholder_keeps_dash_prefix() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn test_exec_basename_placeholder_uses_the_path_for_a_dash_name() {
+    let te = TestEnv::new(&["a/b"], &["a/b/-rf.jpg"]);
+
+    te.assert_output(
+        &["--extension", "jpg", "--exec", "printf", "[%s]\\n", "{/}"],
+        "[./a/b/-rf.jpg]",
+    );
+    te.assert_output(
+        &["--extension", "jpg", "--exec", "printf", "[%s]\\n", "{/.}"],
+        "[./a/b/-rf]",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_exec_basename_placeholder_keeps_the_dash_prefix_in_current_dir() {
+    let te = TestEnv::new(&[], &["-rf.jpg"]);
+
+    te.assert_output(
+        &["--extension", "jpg", "--exec", "printf", "[%s]\\n", "{/}"],
+        "[./-rf.jpg]",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_exec_parent_placeholder_keeps_the_dash_prefix() {
+    let te = TestEnv::new(&["-d"], &["-d/file.txt"]);
+
+    te.assert_output(
+        &[
+            "--strip-cwd-prefix",
+            "file",
+            "--exec",
+            "printf",
+            "[%s]\\n",
+            "{//}",
+        ],
+        "[./-d]",
+    );
+}
+
 // TODO test for windows
 #[cfg(not(windows))]
 #[test]

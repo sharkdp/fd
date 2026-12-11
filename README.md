@@ -233,6 +233,8 @@ The syntax for generating commands is similar to that of [GNU Parallel](https://
 - `{//}`: The parent of the discovered path (`documents/images`).
 - `{/.}`: The basename, with the extension removed (`party`).
 
+When the file name starts with `-`, a bare name would be read as an option by a command run with `-x`/`-X`. In that case `{/}` and `{/.}` are replaced by the path instead of the name, for example `./images/-party.jpg` and `./images/-party`, so the command still reaches the file.
+
 If you do not include a placeholder, *fd* automatically adds a `{}` at the end.
 
 #### Parallel vs. serial execution

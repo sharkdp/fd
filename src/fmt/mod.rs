@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use aho_corasick::AhoCorasick;
 
-use self::input::{basename, dirname, remove_extension};
+use self::input::{basename_for_argument, basename_no_ext_for_argument, dirname, remove_extension};
 
 /// Designates what should be written to a buffer
 ///
@@ -118,9 +118,12 @@ impl FormatTemplate {
                 let mut s = OsString::new();
                 for token in tokens {
                     match token {
-                        Basename => s.push(Self::replace_separator(basename(path), path_separator)),
+                        Basename => s.push(Self::replace_separator(
+                            basename_for_argument(path),
+                            path_separator,
+                        )),
                         BasenameNoExt => s.push(Self::replace_separator(
-                            &remove_extension(basename(path).as_ref()),
+                            &basename_no_ext_for_argument(path),
                             path_separator,
                         )),
                         NoExt => s.push(Self::replace_separator(
@@ -214,6 +217,31 @@ fn token_from_pattern_id(id: u32) -> Token {
 mod fmt_tests {
     use super::*;
     use std::path::PathBuf;
+
+    fn expand(template: &str, path: &str) -> String {
+        FormatTemplate::parse(template)
+            .generate(Path::new(path), Some("/"))
+            .into_string()
+            .unwrap()
+    }
+
+    #[test]
+    fn dash_basename_uses_the_path() {
+        assert_eq!(expand("{/}", "./folder/-rf.jpg"), "./folder/-rf.jpg");
+        assert_eq!(expand("{/}", "./-rf.jpg"), "./-rf.jpg");
+    }
+
+    #[test]
+    fn dash_basename_without_extension_uses_the_path() {
+        assert_eq!(expand("{/.}", "./folder/-rf.jpg"), "./folder/-rf");
+        assert_eq!(expand("{/.}", "./-rf.jpg"), "./-rf");
+    }
+
+    #[test]
+    fn normal_basename_is_unchanged() {
+        assert_eq!(expand("{/}", "./folder/party.jpg"), "party.jpg");
+        assert_eq!(expand("{/.}", "./folder/party.jpg"), "party");
+    }
 
     #[test]
     fn parse_no_placeholders() {

@@ -9,12 +9,31 @@ pub fn basename(path: &Path) -> &OsStr {
     path.file_name().unwrap_or(path.as_os_str())
 }
 
-/// Removes the extension from the path
-pub fn remove_extension(path: &Path) -> OsString {
+/// The basename of `path`, or the path itself when the basename starts with `-`.
+///
+/// A command run with `--exec` reads an argument that starts with `-` as an
+/// option. Prefixing a bare name would name a different file once the file is in
+/// a subdirectory, so the only safe value is the path.
+pub fn basename_for_argument(path: &Path) -> &OsStr {
+    let name = basename(path);
+    if starts_with_dash(Path::new(name)) {
+        path.as_os_str()
+    } else {
+        name
+    }
+}
+
+/// Builds the path without its extension, and keeps its `./` prefix.
+fn path_without_extension(path: &Path) -> PathBuf {
     let dirname = dirname(path);
     let stem = path.file_stem().unwrap_or(path.as_os_str());
 
-    let path = PathBuf::from(dirname).join(stem);
+    PathBuf::from(dirname).join(stem)
+}
+
+/// Removes the extension from the path
+pub fn remove_extension(path: &Path) -> OsString {
+    let path = path_without_extension(path);
     let stripped = strip_current_dir(&path);
 
     // Keep the `./` prefix on a name that starts with `-`, so that a command run
@@ -27,9 +46,20 @@ pub fn remove_extension(path: &Path) -> OsString {
     }
 }
 
+/// The basename without its extension, or the path without its extension when
+/// the basename starts with `-`. See [`basename_for_argument`].
+pub fn basename_no_ext_for_argument(path: &Path) -> OsString {
+    if starts_with_dash(Path::new(basename(path))) {
+        path_without_extension(path).into_os_string()
+    } else {
+        remove_extension(basename(path).as_ref())
+    }
+}
+
 /// Removes the basename from the path.
 pub fn dirname(path: &Path) -> OsString {
-    path.parent()
+    let dir = path
+        .parent()
         .map(|p| {
             if p == OsStr::new("") {
                 OsString::from(".")
@@ -37,7 +67,16 @@ pub fn dirname(path: &Path) -> OsString {
                 p.as_os_str().to_owned()
             }
         })
-        .unwrap_or_else(|| path.as_os_str().to_owned())
+        .unwrap_or_else(|| path.as_os_str().to_owned());
+
+    // Keep the `./` prefix on a directory that starts with `-`, so that a
+    // command run with `--exec` reads the placeholder as a path and not as an
+    // option.
+    if starts_with_dash(Path::new(&dir)) {
+        PathBuf::from(".").join(dir).into_os_string()
+    } else {
+        dir
+    }
 }
 
 #[cfg(test)]
@@ -81,6 +120,31 @@ mod path_tests {
         dirname_dir:     dirname  for  "dir/foo.txt"  =>  "dir"
         dirname_utf8_0:  dirname  for  "💖/foo.txt"   =>  "💖"
         dirname_utf8_1:  dirname  for  "dir/💖.txt"   =>  "dir"
+        dirname_dash:    dirname  for  "-d/file.txt"  =>  "./-d"
+
+        basename_no_ext_simple: basename_no_ext_for_argument for "dir/foo.txt"  => "foo"
+        basename_no_ext_dash:   basename_no_ext_for_argument for "dir/-rf.jpg"  => "dir/-rf"
+        basename_no_ext_utf8:   basename_no_ext_for_argument for "dir/💖.txt"   => "💖"
+    }
+
+    #[test]
+    fn basename_for_argument_keeps_the_path_for_a_dash_name() {
+        assert_eq!(
+            basename_for_argument(Path::new("./folder/-rf.jpg")),
+            OsStr::new("./folder/-rf.jpg")
+        );
+        assert_eq!(
+            basename_for_argument(Path::new("./-rf.jpg")),
+            OsStr::new("./-rf.jpg")
+        );
+    }
+
+    #[test]
+    fn basename_for_argument_keeps_a_normal_name() {
+        assert_eq!(
+            basename_for_argument(Path::new("./folder/party.jpg")),
+            OsStr::new("party.jpg")
+        );
     }
 
     #[test]
