@@ -18,6 +18,7 @@ use crate::config::Config;
 use crate::dir_entry::DirEntry;
 use crate::exec;
 use crate::exit_codes::{ExitCode, merge_exitcodes};
+use crate::filesystem;
 use crate::output;
 use crate::patterns::Patterns;
 
@@ -493,6 +494,14 @@ impl WorkerState {
                     },
                 };
 
+                // Never show hidden entries unless --hidden is set. This is enforced here
+                // instead of relying on the ignore crate's hidden filter, because a negated
+                // ignore pattern overrides that filter (see #1266). Skipping prunes hidden
+                // directories as well, so their contents are not searched.
+                if config.ignore_hidden && filesystem::is_hidden(&entry) {
+                    return WalkState::Skip;
+                }
+
                 if let Some(min_depth) = config.min_depth
                     && entry.depth().is_none_or(|d| d < min_depth)
                 {
@@ -501,7 +510,6 @@ impl WorkerState {
 
                 // Check the name first, since it doesn't require metadata
                 let entry_path = entry.path();
-
                 let search_str = search_str_for_entry(entry_path, config.full_path_base.as_deref());
 
                 if !patterns.matches_path(&search_str) {

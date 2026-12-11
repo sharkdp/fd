@@ -711,6 +711,32 @@ fn test_hidden() {
     );
 }
 
+/// Hidden entries un-ignored by a negated .gitignore pattern must stay hidden without --hidden
+#[test]
+fn test_hidden_negated_gitignore() {
+    let te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);
+
+    fs::File::create(te.test_root().join(".gitignore"))
+        .unwrap()
+        .write_all(b"!.gitignore\n!.hdir/")
+        .unwrap();
+    fs::create_dir(te.test_root().join(".hdir")).unwrap();
+    fs::File::create(te.test_root().join(".hdir").join("x.txt")).unwrap();
+
+    // The negation un-ignores .gitignore, but it is a hidden file and must not be
+    // listed without --hidden.
+    te.assert_output(&[".gitignore"], "");
+    te.assert_output(&["--hidden", ".gitignore"], ".gitignore");
+
+    // A negated hidden directory is not searched without --hidden.
+    te.assert_output(&["x.txt"], "");
+    te.assert_output(&["--hidden", "x.txt"], ".hdir/x.txt");
+
+    // The hidden check applies regardless of --min-depth.
+    te.assert_output(&["--min-depth", "2", "x.txt"], "");
+    te.assert_output(&["--hidden", "--min-depth", "2", "x.txt"], ".hdir/x.txt");
+}
+
 /// Hidden file attribute on Windows
 #[cfg(windows)]
 #[test]
@@ -731,6 +757,52 @@ fn test_hidden_file_attribute() {
 
     te.assert_output(&["--hidden", "hidden-file.txt"], "hidden-file.txt");
     te.assert_output(&["hidden-file.txt"], "");
+}
+
+/// Hidden file attribute negated in .gitignore on Windows
+#[cfg(windows)]
+#[test]
+fn test_hidden_file_attribute_negated_gitignore() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);
+
+    // https://docs.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileattributesa
+    const FILE_ATTRIBUTE_HIDDEN: u32 = 2;
+
+    fs::File::create(te.test_root().join(".gitignore"))
+        .unwrap()
+        .write_all(b"!hidden-file.txt\n!hidden-dir/\n")
+        .unwrap();
+
+    fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .attributes(FILE_ATTRIBUTE_HIDDEN)
+        .open(te.test_root().join("hidden-file.txt"))
+        .unwrap();
+
+    let hidden_dir = te.test_root().join("hidden-dir");
+    fs::create_dir(&hidden_dir).unwrap();
+    fs::File::create(hidden_dir.join("inside.txt")).unwrap();
+    let status = std::process::Command::new("attrib")
+        .arg("+H")
+        .arg(&hidden_dir)
+        .status()
+        .unwrap();
+    assert!(status.success(), "attrib +H failed for hidden-dir");
+
+    te.assert_output(&["hidden-file.txt"], "");
+    te.assert_output(&["--hidden", "hidden-file.txt"], "hidden-file.txt");
+
+    te.assert_output(&["inside.txt"], "");
+    te.assert_output(&["--hidden", "inside.txt"], "hidden-dir/inside.txt");
+
+    te.assert_output(&["--min-depth", "2", "inside.txt"], "");
+    te.assert_output(
+        &["--hidden", "--min-depth", "2", "inside.txt"],
+        "hidden-dir/inside.txt",
+    );
 }
 
 /// Ignored files (--no-ignore)

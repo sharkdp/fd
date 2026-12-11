@@ -118,6 +118,35 @@ pub fn is_empty(entry: &dir_entry::DirEntry) -> bool {
     }
 }
 
+pub fn is_hidden(entry: &dir_entry::DirEntry) -> bool {
+    if entry
+        .path()
+        .file_name()
+        .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))
+    {
+        return true;
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // https://learn.microsoft.com/en-us/windows/win32/fileio/file-attribute-constants
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+
+        // On Windows, walkdir reuses the metadata retrieved during directory
+        // traversal and DirEntry caches it, so this avoids an extra syscall
+        // for normal entries.
+        if entry
+            .metadata()
+            .is_some_and(|md| (md.file_attributes() & FILE_ATTRIBUTE_HIDDEN) != 0)
+        {
+            return true;
+        }
+    }
+
+    false
+}
+
 #[cfg(any(unix, target_os = "redox"))]
 pub fn is_block_device(ft: fs::FileType) -> bool {
     ft.is_block_device()
