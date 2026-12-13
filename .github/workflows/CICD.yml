@@ -6,12 +6,16 @@ env:
 
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_version:
+        description: 'Tag of the release to create'
+        required: false
+        type: string
   pull_request:
   push:
     branches:
       - master
-    tags:
-      - '*'
 
 permissions:
   contents: read
@@ -261,16 +265,9 @@ jobs:
         path: ${{ steps.debian-package.outputs.DPKG_PATH }}
         compression-level: 0 # deb files are already compressed
 
-    - name: Check for release
-      id: is-release
-      shell: bash
-      run: |
-        unset IS_RELEASE ; if [[ $GITHUB_REF =~ ^refs/tags/v[0-9].* ]]; then IS_RELEASE='true' ; fi
-        echo "IS_RELEASE=${IS_RELEASE}" >> $GITHUB_OUTPUT
-
     - name: "Attest artifacts"
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
-      if: steps.is-release.outputs.IS_RELEASE
+      if: inputs.release_version
       with:
         subject-path: |
           ${{ steps.package.outputs.PKG_PATH }}
@@ -285,15 +282,3 @@ jobs:
           ${{ steps.debian-package.outputs.DPKG_PATH }}
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  winget:
-    name: Publish to Winget
-    runs-on: ubuntu-latest
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
-    steps:
-      - uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
-        with:
-          identifier: sharkdp.fd
-          installers-regex: '-pc-windows-msvc\.zip$'
-          token: ${{ secrets.WINGET_TOKEN }}
