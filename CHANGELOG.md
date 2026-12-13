@@ -2,6 +2,7 @@
 
 ## Features
 - Allow `--strip-cwd-prefix` with explicit search paths, see #2113 (@pederbe)
+- Add `--pcre` flag which allows full perl-compatible regular expressions, including lookaheads and lookbehinds. Requires compiling with "pcre" feature enabled. See #399.
 
 ## Bugfixes
 - Keep the `./` prefix on `{.}` and the other placeholders that remove a part of the path when the file name starts with `-`, so a command run with `--exec` does not read the placeholder as an option, see #2236
