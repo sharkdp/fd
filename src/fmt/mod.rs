@@ -3,12 +3,13 @@ mod input;
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::fmt::{self, Display, Formatter};
-use std::path::{Component, Path, Prefix};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::OnceLock;
 
 use aho_corasick::AhoCorasick;
 
 use self::input::{basename, dirname, remove_extension};
+use crate::dir_entry::starts_with_dash;
 
 /// Designates what should be written to a buffer
 ///
@@ -118,7 +119,18 @@ impl FormatTemplate {
                 let mut s = OsString::new();
                 for token in tokens {
                     match token {
-                        Basename => s.push(Self::replace_separator(basename(path), path_separator)),
+                        Basename => {
+                            // Keep the `./` prefix on a name that starts with `-`, so that a
+                            // command run with `--exec` reads the placeholder as a path and not
+                            // as an option, the way `{}` already does.
+                            let name = basename(path);
+                            let name = if starts_with_dash(Path::new(name)) {
+                                PathBuf::from(".").join(name)
+                            } else {
+                                PathBuf::from(name)
+                            };
+                            s.push(Self::replace_separator(name.as_os_str(), path_separator))
+                        }
                         BasenameNoExt => s.push(Self::replace_separator(
                             &remove_extension(basename(path).as_ref()),
                             path_separator,
@@ -277,5 +289,17 @@ mod fmt_tests {
             noExt=a/folder/file \
             basenameNoExt=file }"
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn basename_dash_keeps_dot_slash() {
+        let tmpl = FormatTemplate::parse("{/}");
+        assert_eq!(
+            tmpl.generate("./-rf.jpg", Some("/")),
+            OsString::from("./-rf.jpg")
+        );
+        assert_eq!(tmpl.generate("dir/-rf.jpg", None), OsString::from("./-rf.jpg"));
+        assert_eq!(tmpl.generate("foo.jpg", None), OsString::from("foo.jpg"));
     }
 }

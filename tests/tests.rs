@@ -2155,6 +2155,17 @@ fn test_exec_no_extension_placeholder_keeps_dash_prefix() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn test_exec_basename_placeholder_keeps_dash_prefix() {
+    let te = TestEnv::new(&[], &["-rf.jpg"]);
+
+    te.assert_output(
+        &["--extension", "jpg", "--exec", "printf", "[%s]\\n", "{/}"],
+        "[./-rf.jpg]",
+    );
+}
+
 // TODO test for windows
 #[cfg(not(windows))]
 #[test]
