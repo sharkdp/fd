@@ -299,7 +299,10 @@ mod fmt_tests {
             tmpl.generate("./-rf.jpg", Some("/")),
             OsString::from("./-rf.jpg")
         );
-        assert_eq!(tmpl.generate("dir/-rf.jpg", None), OsString::from("./-rf.jpg"));
+        assert_eq!(
+            tmpl.generate("dir/-rf.jpg", None),
+            OsString::from("./-rf.jpg")
+        );
         assert_eq!(tmpl.generate("foo.jpg", None), OsString::from("foo.jpg"));
     }
 }
