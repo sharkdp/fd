@@ -118,6 +118,42 @@ pub fn is_empty(entry: &dir_entry::DirEntry) -> bool {
     }
 }
 
+fn is_hidden_path(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))
+}
+
+#[cfg(windows)]
+fn has_hidden_attribute(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    // https://learn.microsoft.com/en-us/windows/win32/fileio/file-attribute-constants
+    const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+    (metadata.file_attributes() & FILE_ATTRIBUTE_HIDDEN) != 0
+}
+
+#[cfg(windows)]
+pub fn is_hidden_ignore_entry(entry: &ignore::DirEntry) -> bool {
+    // On Windows, ignore's directory walker stores the metadata retrieved
+    // during directory traversal on the entry itself, avoiding an extra
+    // stat syscall for normal entries.
+    is_hidden_path(entry.path()) || entry.metadata().is_ok_and(|md| has_hidden_attribute(&md))
+}
+
+#[cfg(not(windows))]
+pub fn is_hidden_ignore_entry(entry: &ignore::DirEntry) -> bool {
+    is_hidden_path(entry.path())
+}
+
+#[cfg(windows)]
+pub fn is_hidden(entry: &dir_entry::DirEntry) -> bool {
+    is_hidden_path(entry.path()) || entry.metadata().is_some_and(has_hidden_attribute)
+}
+
+#[cfg(not(windows))]
+pub fn is_hidden(entry: &dir_entry::DirEntry) -> bool {
+    is_hidden_path(entry.path())
+}
+
 #[cfg(any(unix, target_os = "redox"))]
 pub fn is_block_device(ft: fs::FileType) -> bool {
     ft.is_block_device()
@@ -180,7 +216,7 @@ pub fn default_path_separator() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::strip_current_dir;
+    use super::{is_hidden_path, strip_current_dir};
     use std::path::Path;
 
     #[test]
@@ -195,6 +231,31 @@ mod tests {
             strip_current_dir(Path::new("foo/bar/baz")),
             Path::new("foo/bar/baz")
         );
+    }
+
+    #[test]
+    fn is_hidden_path_checks_final_component() {
+        assert!(is_hidden_path(Path::new(".gitignore")));
+        assert!(is_hidden_path(Path::new("a/.hidden")));
+        assert!(is_hidden_path(Path::new("a/.hidden.")));
+        assert!(is_hidden_path(Path::new("a/...")));
+
+        assert!(!is_hidden_path(Path::new("foo")));
+        assert!(!is_hidden_path(Path::new("a/foo.")));
+        assert!(!is_hidden_path(Path::new(".config/app.conf")));
+        assert!(!is_hidden_path(Path::new(".")));
+        assert!(!is_hidden_path(Path::new("..")));
+        assert!(!is_hidden_path(Path::new("/")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn is_hidden_path_handles_non_utf8() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        assert!(is_hidden_path(Path::new(OsStr::from_bytes(b".\xff"))));
+        assert!(!is_hidden_path(Path::new(OsStr::from_bytes(b"a\xff"))));
     }
 }
 

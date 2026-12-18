@@ -18,6 +18,7 @@ use crate::config::Config;
 use crate::dir_entry::DirEntry;
 use crate::exec;
 use crate::exit_codes::{ExitCode, merge_exitcodes};
+use crate::filesystem;
 use crate::output;
 use crate::patterns::Patterns;
 
@@ -349,7 +350,11 @@ impl WorkerState {
 
         let mut builder = WalkBuilder::new(first_path);
         builder
-            .hidden(config.ignore_hidden)
+            // Hidden filtering is enforced below via `filter_entry` instead of `ignore`'s
+            // built-in hidden filter, because a negated ignore pattern overrides `ignore`'s
+            // hidden filter (see #1266). Leaving `.hidden(false)` avoids checking every
+            // non-hidden entry twice while pruning hidden directories before `read_dir`.
+            .hidden(false)
             .ignore(config.read_fdignore)
             .parents(config.read_parent_ignore && (config.read_fdignore || config.read_vcsignore))
             .git_ignore(config.read_vcsignore)
@@ -361,6 +366,12 @@ impl WorkerState {
             // No need to check for supported platforms, option is unavailable on unsupported ones
             .same_file_system(config.one_file_system)
             .max_depth(config.max_depth);
+
+        if config.ignore_hidden {
+            builder.filter_entry(|entry| {
+                entry.depth() == 0 || !filesystem::is_hidden_ignore_entry(entry)
+            });
+        }
 
         if config.read_fdignore {
             builder.add_custom_ignore_filename(".fdignore");
@@ -483,7 +494,16 @@ impl WorkerState {
                 let entry = match entry {
                     Ok(e) => DirEntry::normal(e),
                     Err(err) => match broken_symlink_from_err(err) {
-                        Ok(entry) => entry,
+                        Ok(entry) => {
+                            // Broken symlinks under --follow arrive as errors before `filter_entry`
+                            // runs, so enforce the root and hidden filters here as well.
+                            if entry.depth() == Some(0)
+                                || (config.ignore_hidden && filesystem::is_hidden(&entry))
+                            {
+                                return WalkState::Continue;
+                            }
+                            entry
+                        }
                         Err(err) => {
                             return match tx.send(WorkerResult::Error(err)) {
                                 Ok(_) => WalkState::Continue,
@@ -501,7 +521,6 @@ impl WorkerState {
 
                 // Check the name first, since it doesn't require metadata
                 let entry_path = entry.path();
-
                 let search_str = search_str_for_entry(entry_path, config.full_path_base.as_deref());
 
                 if !patterns.matches_path(&search_str) {
