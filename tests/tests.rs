@@ -714,27 +714,51 @@ fn test_hidden() {
 /// Hidden entries un-ignored by a negated .gitignore pattern must stay hidden without --hidden
 #[test]
 fn test_hidden_negated_gitignore() {
-    let te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);
+    let mut te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);
 
     fs::File::create(te.test_root().join(".gitignore"))
         .unwrap()
-        .write_all(b"!.gitignore\n!.hdir/")
+        .write_all(b"!.gitignore\n!.hdir/\n!.hlink\n!.hbroken\n")
+        .unwrap();
+    fs::File::create(te.test_root().join(".fdignore"))
+        .unwrap()
+        .write_all(b"!.fdignore\n")
         .unwrap();
     fs::create_dir(te.test_root().join(".hdir")).unwrap();
     fs::File::create(te.test_root().join(".hdir").join("x.txt")).unwrap();
+    fs::File::create(te.test_root().join(".hdir").join(".nested_secret")).unwrap();
+    fs::File::create(te.test_root().join(".hdir").join(".gitignore"))
+        .unwrap()
+        .write_all(b"!.nested_secret\n")
+        .unwrap();
+    te.create_symlink("a.foo", ".hlink")
+        .expect("Failed to create hidden symlink.");
+    te.create_broken_symlink(".hbroken")
+        .expect("Failed to create hidden broken symlink.");
 
-    // The negation un-ignores .gitignore, but it is a hidden file and must not be
-    // listed without --hidden.
     te.assert_output(&[".gitignore"], "");
-    te.assert_output(&["--hidden", ".gitignore"], ".gitignore");
+    te.assert_output(&["--hidden", ".gitignore"], ".gitignore\n.hdir/.gitignore");
+    te.assert_output(&[".fdignore"], "");
+    te.assert_output(&["--hidden", ".fdignore"], ".fdignore");
 
-    // A negated hidden directory is not searched without --hidden.
     te.assert_output(&["x.txt"], "");
     te.assert_output(&["--hidden", "x.txt"], ".hdir/x.txt");
 
-    // The hidden check applies regardless of --min-depth.
     te.assert_output(&["--min-depth", "2", "x.txt"], "");
     te.assert_output(&["--hidden", "--min-depth", "2", "x.txt"], ".hdir/x.txt");
+
+    te.assert_output(&["--follow", "hlink"], "");
+    te.assert_output(&["--follow", "--hidden", "hlink"], ".hlink");
+    te.assert_output(&["--follow", "hbroken"], "");
+    te.assert_output(&["--follow", "--hidden", "hbroken"], ".hbroken");
+
+    te.assert_output(&[".", ".hdir"], ".hdir/x.txt");
+    te.assert_output(
+        &["--hidden", ".", ".hdir"],
+        ".hdir/.gitignore
+        .hdir/.nested_secret
+        .hdir/x.txt",
+    );
 }
 
 /// Hidden file attribute on Windows
@@ -803,6 +827,8 @@ fn test_hidden_file_attribute_negated_gitignore() {
         &["--hidden", "--min-depth", "2", "inside.txt"],
         "hidden-dir/inside.txt",
     );
+
+    te.assert_output(&[".", "hidden-dir"], "hidden-dir/inside.txt");
 }
 
 /// Ignored files (--no-ignore)

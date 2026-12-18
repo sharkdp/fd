@@ -350,7 +350,11 @@ impl WorkerState {
 
         let mut builder = WalkBuilder::new(first_path);
         builder
-            .hidden(config.ignore_hidden)
+            // Hidden filtering is enforced below via `filter_entry` instead of `ignore`'s
+            // built-in hidden filter, because a negated ignore pattern overrides `ignore`'s
+            // hidden filter (see #1266). Leaving `.hidden(false)` avoids checking every
+            // non-hidden entry twice while pruning hidden directories before `read_dir`.
+            .hidden(false)
             .ignore(config.read_fdignore)
             .parents(config.read_parent_ignore && (config.read_fdignore || config.read_vcsignore))
             .git_ignore(config.read_vcsignore)
@@ -362,6 +366,12 @@ impl WorkerState {
             // No need to check for supported platforms, option is unavailable on unsupported ones
             .same_file_system(config.one_file_system)
             .max_depth(config.max_depth);
+
+        if config.ignore_hidden {
+            builder.filter_entry(|entry| {
+                entry.depth() == 0 || !filesystem::is_hidden_ignore_entry(entry)
+            });
+        }
 
         if config.read_fdignore {
             builder.add_custom_ignore_filename(".fdignore");
@@ -484,7 +494,16 @@ impl WorkerState {
                 let entry = match entry {
                     Ok(e) => DirEntry::normal(e),
                     Err(err) => match broken_symlink_from_err(err) {
-                        Ok(entry) => entry,
+                        Ok(entry) => {
+                            // Broken symlinks under --follow arrive as errors before `filter_entry`
+                            // runs, so enforce the root and hidden filters here as well.
+                            if entry.depth() == Some(0)
+                                || (config.ignore_hidden && filesystem::is_hidden(&entry))
+                            {
+                                return WalkState::Continue;
+                            }
+                            entry
+                        }
                         Err(err) => {
                             return match tx.send(WorkerResult::Error(err)) {
                                 Ok(_) => WalkState::Continue,
@@ -493,14 +512,6 @@ impl WorkerState {
                         }
                     },
                 };
-
-                // Never show hidden entries unless --hidden is set. This is enforced here
-                // instead of relying on the ignore crate's hidden filter, because a negated
-                // ignore pattern overrides that filter (see #1266). Skipping prunes hidden
-                // directories as well, so their contents are not searched.
-                if config.ignore_hidden && filesystem::is_hidden(&entry) {
-                    return WalkState::Skip;
-                }
 
                 if let Some(min_depth) = config.min_depth
                     && entry.depth().is_none_or(|d| d < min_depth)
