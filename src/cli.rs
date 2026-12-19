@@ -933,6 +933,7 @@ impl clap::Args for Exec {
                        '}}':   literal '}' (for escaping)\n\n\
                      If no placeholder is present, an implicit \"{}\" at the end is assumed.\n\n\
                      Placeholders are passed through the shell, so shell quoting rules apply. Quote the placeholder if your shell would otherwise expand or transform it (for example, \"{}\").\n\n\
+                     The command is executed directly, not through a shell. Shell builtins such as 'cd', 'export' or 'source' are therefore not available and fail with \"Command not found\"; wrap them in an explicit shell instead, for example 'fd -x sh -c \"cd {} && make\"'.\n\n\
                      Examples:\n\n  \
                        - find all *.zip files and unzip them:\n\n      \
                            fd -e zip -x unzip\n\n  \
