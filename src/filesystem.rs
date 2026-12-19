@@ -166,8 +166,14 @@ pub fn is_pipe(_: fs::FileType) -> bool {
 /// it, so it is built from the raw `stat` fields.
 #[cfg(unix)]
 pub fn changed_time(metadata: &fs::Metadata) -> Option<SystemTime> {
-    let secs = metadata.ctime();
-    let nanos = Duration::from_nanos(u64::try_from(metadata.ctime_nsec()).ok()?);
+    system_time_from_stat(metadata.ctime(), metadata.ctime_nsec())
+}
+
+/// `secs` may be negative (before the epoch); `nsec` is always in `0..1_000_000_000` and is
+/// added on top, as in `struct timespec`. An out-of-range `nsec` gives `None`.
+#[cfg(unix)]
+fn system_time_from_stat(secs: i64, nsec: i64) -> Option<SystemTime> {
+    let nanos = Duration::from_nanos(u64::try_from(nsec).ok()?);
     let base = if secs >= 0 {
         UNIX_EPOCH.checked_add(Duration::from_secs(secs.unsigned_abs()))
     } else {
@@ -213,6 +219,29 @@ mod tests {
             strip_current_dir(Path::new("foo/bar/baz")),
             Path::new("foo/bar/baz")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn system_time_from_stat_around_epoch() {
+        use super::system_time_from_stat;
+        use std::time::{Duration, UNIX_EPOCH};
+
+        assert_eq!(system_time_from_stat(0, 0), Some(UNIX_EPOCH));
+        assert_eq!(
+            system_time_from_stat(5, 250_000_000),
+            Some(UNIX_EPOCH + Duration::from_millis(5_250))
+        );
+        // Before the epoch the nanoseconds still count forward: -1 s + 0.25 s = -0.75 s.
+        assert_eq!(
+            system_time_from_stat(-1, 250_000_000),
+            Some(UNIX_EPOCH - Duration::from_millis(750))
+        );
+        assert_eq!(
+            system_time_from_stat(-2, 0),
+            Some(UNIX_EPOCH - Duration::from_secs(2))
+        );
+        assert_eq!(system_time_from_stat(0, -1), None);
     }
 }
 
