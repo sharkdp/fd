@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use aho_corasick::AhoCorasick;
 
-use self::input::{basename, dirname, remove_extension};
+use self::input::{basename, basename_for_exec, dirname, remove_extension};
 
 /// Designates what should be written to a buffer
 ///
@@ -110,17 +110,47 @@ impl FormatTemplate {
     /// the path separator in all placeholder tokens. Fixed text and tokens are not affected by
     /// path separator substitution.
     pub fn generate(&self, path: impl AsRef<Path>, path_separator: Option<&str>) -> OsString {
+        self.generate_impl(path.as_ref(), path_separator, false)
+    }
+
+    /// Generate a value for an `--exec` command, keeping basename placeholders
+    /// safe when the filename starts with a dash.
+    pub fn generate_for_exec(
+        &self,
+        path: impl AsRef<Path>,
+        path_separator: Option<&str>,
+    ) -> OsString {
+        self.generate_impl(path.as_ref(), path_separator, true)
+    }
+
+    fn generate_impl(
+        &self,
+        path: &Path,
+        path_separator: Option<&str>,
+        safe_basename: bool,
+    ) -> OsString {
         use Token::*;
-        let path = path.as_ref();
 
         match *self {
             Self::Tokens(ref tokens) => {
                 let mut s = OsString::new();
                 for token in tokens {
                     match token {
-                        Basename => s.push(Self::replace_separator(basename(path), path_separator)),
+                        Basename => s.push(Self::replace_separator(
+                            if safe_basename {
+                                basename_for_exec(path)
+                            } else {
+                                basename(path).to_owned()
+                            }
+                            .as_ref(),
+                            path_separator,
+                        )),
                         BasenameNoExt => s.push(Self::replace_separator(
-                            &remove_extension(basename(path).as_ref()),
+                            &if safe_basename {
+                                remove_extension(Path::new(&basename_for_exec(path)))
+                            } else {
+                                remove_extension(Path::new(basename(path)))
+                            },
                             path_separator,
                         )),
                         NoExt => s.push(Self::replace_separator(

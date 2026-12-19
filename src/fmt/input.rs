@@ -9,6 +9,24 @@ pub fn basename(path: &Path) -> &OsStr {
     path.file_name().unwrap_or(path.as_os_str())
 }
 
+/// Returns a basename suitable for use as a command argument.
+///
+/// A basename beginning with `-` would be interpreted as an option by many
+/// commands. Keep the path component that leads to it so the argument remains
+/// a valid path without changing the ordinary basename behavior.
+pub fn basename_for_exec(path: &Path) -> OsString {
+    let name = basename(path);
+    if starts_with_dash(Path::new(name)) {
+        if starts_with_dash(path) {
+            PathBuf::from(".").join(path).into_os_string()
+        } else {
+            path.as_os_str().to_owned()
+        }
+    } else {
+        name.to_owned()
+    }
+}
+
 /// Removes the extension from the path
 pub fn remove_extension(path: &Path) -> OsString {
     let dirname = dirname(path);
@@ -81,6 +99,18 @@ mod path_tests {
         dirname_dir:     dirname  for  "dir/foo.txt"  =>  "dir"
         dirname_utf8_0:  dirname  for  "💖/foo.txt"   =>  "💖"
         dirname_utf8_1:  dirname  for  "dir/💖.txt"   =>  "dir"
+    }
+
+    #[test]
+    fn basename_for_exec_keeps_parent_for_dash_name() {
+        assert_eq!(
+            basename_for_exec(Path::new(&correct("dir/-rf.jpg"))),
+            OsString::from(correct("dir/-rf.jpg"))
+        );
+        assert_eq!(
+            basename_for_exec(Path::new("-rf.jpg")),
+            OsString::from(correct("./-rf.jpg"))
+        );
     }
 
     #[test]
