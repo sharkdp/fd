@@ -9,6 +9,7 @@
 - Reject `--threads` values above 1024 instead of aborting with a capacity overflow or a failure to spawn threads, see #2078 (@DawnofGenX)
 - Escape U+2028 (line separator) and U+2029 (paragraph separator) when sanitizing paths for terminal output, so a filename can't forge terminal lines, see #2105 (@nikolauspschuetz)
 - Fixed bug where on windows we sometimes used "./" instead of ".\\" in path output. See #2151.
+- `--full-path` now matches against search paths in the same normalized form that `--absolute-path` uses (resolving `..` and, on Unix, symlinks), so adding `--absolute-path` no longer changes the results, see #1513
 
 ## Changes
 - Delay-load `shell32.dll`, `combase.dll` and `advapi32.dll` in Windows MSVC builds, so most runs no longer load them (and the DLLs they pull in) at startup, see #2217 (@azchohfi)
