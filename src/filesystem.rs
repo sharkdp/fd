@@ -27,6 +27,12 @@ pub fn absolute_path(path: &Path) -> io::Result<PathBuf> {
     Ok(path_buf)
 }
 
+/// The absolute, normalized form of a search path, as printed with `--absolute-path`
+/// and matched against with `--full-path`.
+pub fn normalized_absolute_path(path: &Path) -> io::Result<PathBuf> {
+    absolute_path(path.normalize()?.as_path())
+}
+
 /// Remove the `\\?\` verbatim prefix from a path without turning it into a
 /// relative path.
 ///

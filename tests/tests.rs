@@ -417,6 +417,50 @@ fn test_pattern_with_forward_slash_allowed_with_full_path() {
     );
 }
 
+/// `--full-path` matches against the search path in the same normalized form as
+/// `--absolute-path`, so a `..` in the search path is resolved (#1513).
+#[test]
+#[cfg(not(windows))]
+fn test_full_path_with_parent_dir_search_path() {
+    let te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);
+
+    te.assert_output_subdirectory(
+        "one/two",
+        &["--full-path", "/one/b\\.foo$", ".."],
+        "../b.foo",
+    );
+    te.assert_output_subdirectory("one/two", &["--full-path", "/one/two/\\.\\./", ".."], "");
+}
+
+/// A symlinked search path is resolved the same way as with `--absolute-path`, but
+/// symlinks found during the walk keep their own name.
+#[test]
+#[cfg(unix)]
+fn test_full_path_with_symlinked_search_path() {
+    let mut te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);
+    te.create_symlink("one/two/three", "one/blink").unwrap();
+
+    // symlink -> one/two
+    te.assert_output(
+        &["--full-path", "one/two/c\\.foo$", "symlink"],
+        "symlink/c.foo",
+    );
+    te.assert_output(&["--full-path", "/symlink/c\\.foo$", "symlink"], "");
+
+    // blink/.. is one/two, not one
+    te.assert_output_subdirectory(
+        "one",
+        &["--full-path", "one/two/c\\.foo$", "blink/.."],
+        "blink/../c.foo",
+    );
+
+    te.assert_output_subdirectory(
+        "one",
+        &["--follow", "--full-path", "/symlink/c\\.foo$", ".."],
+        "../symlink/c.foo",
+    );
+}
+
 /// `--and` patterns are matched against the file name exactly like the primary
 /// pattern, so a path separator in any of them is the same silent "no results"
 /// footgun and must trigger the same diagnostic. Regression for the sibling of
@@ -1926,10 +1970,14 @@ fn test_symlink_and_full_path_abs_path() {
     let (te, abs_path) = get_test_env_with_abs_path(DEFAULT_DIRS, DEFAULT_FILES);
     let root = te.system_root();
     let prefix = escape(&root.to_string_lossy());
+
+    // The search path is matched in the same form as with --absolute-path
+    let expected_path = if cfg!(windows) { "symlink" } else { "one/two" };
+
     te.assert_output(
         &[
             "--full-path",
-            &format!("^{prefix}.*symlink.*three"),
+            &format!("^{prefix}.*{expected_path}.*three"),
             &format!("{abs_path}/symlink"),
         ],
         &format!(
