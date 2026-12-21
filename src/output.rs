@@ -121,6 +121,25 @@ fn print_entry_colorized<W: Write>(
     config: &Config,
     ls_colors: &LsColors,
 ) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        if !config.interactive_terminal && config.path_separator.is_none() {
+            // Piped output: keep the raw path bytes, like the uncolorized and
+            // --format paths do, so that invalid UTF-8 filenames survive.
+            return print_entry_colorized_bytes(stdout, entry, config, ls_colors);
+        }
+    }
+
+    print_entry_colorized_base(stdout, entry, config, ls_colors)
+}
+
+// TODO: this function is performance critical and can probably be optimized
+fn print_entry_colorized_base<W: Write>(
+    stdout: &mut W,
+    entry: &DirEntry,
+    config: &Config,
+    ls_colors: &LsColors,
+) -> io::Result<()> {
     let mut offset = 0;
     let path = entry.stripped_path(config);
     let path_str = path.to_string_lossy();
@@ -179,6 +198,55 @@ fn print_entry_colorized<W: Write>(
     )?;
 
     Ok(())
+}
+
+#[cfg(unix)]
+fn print_entry_colorized_bytes<W: Write>(
+    stdout: &mut W,
+    entry: &DirEntry,
+    config: &Config,
+    ls_colors: &LsColors,
+) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = entry.stripped_path(config);
+    let path_bytes = path.as_os_str().as_bytes();
+
+    // The displayed path is the parent directory (styled as a directory)
+    // followed by the file name (styled according to the file itself).
+    let mut offset = path
+        .parent()
+        .map_or(0, |parent| parent.as_os_str().as_bytes().len());
+    while offset < path_bytes.len() && path_bytes[offset] == b'/' {
+        offset += 1;
+    }
+
+    if offset > 0 {
+        let style = ls_colors
+            .style_for_indicator(Indicator::Directory)
+            .map(Style::to_nu_ansi_term_style)
+            .unwrap_or_default();
+        // We explicitly use prefix/suffix instead of paint so that we can
+        // write the path bytes as they are
+        write!(stdout, "{}", style.prefix())?;
+        stdout.write_all(&path_bytes[..offset])?;
+        write!(stdout, "{}", style.suffix())?;
+    }
+
+    let style = entry
+        .style(ls_colors)
+        .map(Style::to_nu_ansi_term_style)
+        .unwrap_or_default();
+    write!(stdout, "{}", style.prefix())?;
+    stdout.write_all(&path_bytes[offset..])?;
+    write!(stdout, "{}", style.suffix())?;
+
+    print_trailing_slash(
+        stdout,
+        entry,
+        config,
+        ls_colors.style_for_indicator(Indicator::Directory),
+    )
 }
 
 // TODO: this function is performance critical and can probably be optimized
