@@ -2216,6 +2216,41 @@ fn test_exec_multi() {
     );
 }
 
+/// Multiple --exec commands all run even if an earlier command fails
+#[cfg(unix)]
+#[test]
+fn test_exec_multiple_commands_continue_after_failure() {
+    let te = TestEnv::new(&[], &["a.foo"]);
+
+    for threads in ["1", "2"] {
+        let output = std::process::Command::new(te.test_exe())
+            .current_dir(te.test_root())
+            .args([
+                "--no-global-ignore-file",
+                "--threads",
+                threads,
+                "a.foo",
+                "--exec",
+                "sh",
+                "-c",
+                "exit 1",
+                ";",
+                "--exec",
+                "echo",
+                "second",
+            ])
+            .output()
+            .unwrap();
+
+        assert!(!output.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "second ./a.foo\n",
+            "threads={threads}"
+        );
+    }
+}
+
 #[cfg(not(windows))]
 #[test]
 fn test_exec_nulls() {

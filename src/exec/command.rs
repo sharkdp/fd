@@ -3,7 +3,7 @@ use std::io::Write;
 
 use argmax::Command;
 
-use crate::exit_codes::ExitCode;
+use crate::exit_codes::{ExitCode, merge_exitcodes};
 
 struct Outputs {
     stdout: Vec<u8>,
@@ -61,10 +61,14 @@ pub fn execute_commands<I: Iterator<Item = io::Result<Command>>>(
     mut output_buffer: OutputBuffer,
     enable_output_buffering: bool,
 ) -> ExitCode {
+    let mut exit_code = ExitCode::Success;
     for result in cmds {
         let mut cmd = match result {
             Ok(cmd) => cmd,
-            Err(e) => return handle_cmd_error(None, e),
+            Err(e) => {
+                exit_code = merge_exitcodes([exit_code, handle_cmd_error(None, e)]);
+                continue;
+            }
         };
 
         // Spawn the supplied command.
@@ -83,18 +87,16 @@ pub fn execute_commands<I: Iterator<Item = io::Result<Command>>>(
                     output_buffer.push(output.stdout, output.stderr);
                 }
                 if output.status.code() != Some(0) {
-                    output_buffer.write();
-                    return ExitCode::GeneralError;
+                    exit_code = merge_exitcodes([exit_code, ExitCode::GeneralError]);
                 }
             }
             Err(why) => {
-                output_buffer.write();
-                return handle_cmd_error(Some(&cmd), why);
+                exit_code = merge_exitcodes([exit_code, handle_cmd_error(Some(&cmd), why)]);
             }
         }
     }
     output_buffer.write();
-    ExitCode::Success
+    exit_code
 }
 
 pub fn handle_cmd_error(cmd: Option<&Command>, err: io::Error) -> ExitCode {
