@@ -11,6 +11,7 @@
 - Fixed bug where on windows we sometimes used "./" instead of ".\\" in path output. See #2151.
 
 ## Changes
+- Warn when a `--glob` pattern used with `--full-path` has no root and so can never match an absolute path, for example `fd -p -g foo.txt`, see #1650 (@rinsane)
 - Delay-load `shell32.dll`, `combase.dll` and `advapi32.dll` in Windows MSVC builds, so most runs no longer load them (and the DLLs they pull in) at startup, see #2217 (@azchohfi)
 
 ## Other

@@ -638,6 +638,70 @@ fn test_full_path_glob_searches() {
     );
 }
 
+/// A --full-path glob that cannot match an absolute path prints a warning (#1650)
+#[test]
+fn test_full_path_glob_without_root_warns() {
+    let te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);
+
+    te.assert_output(&["--glob", "--full-path", "a.foo"], "");
+    te.assert_error(
+        &["--glob", "--full-path", "a.foo"],
+        "[fd warning]: With --full-path, the glob pattern 'a.foo' has to match the whole \
+         absolute path, so it will not lead to any search results.",
+    );
+    // `--and` patterns are matched against the full path as well.
+    te.assert_error(
+        &["--glob", "--full-path", "**/a.foo", "--and", "one/*.foo"],
+        "[fd warning]: With --full-path, the glob pattern 'one/*.foo' has to match the whole \
+         absolute path, so it will not lead to any search results.",
+    );
+}
+
+/// No warning when the --full-path glob can match an absolute path
+#[test]
+fn test_full_path_glob_with_root_does_not_warn() {
+    let te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);
+
+    let absolute = format!("{}/**/a.foo", te.test_root().display());
+    for pattern in ["**/a.foo", "*a.foo", absolute.as_str()] {
+        let output = te.assert_success_and_get_output(".", &["--glob", "--full-path", pattern]);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "",
+            "pattern: {pattern}"
+        );
+    }
+}
+
+/// On Windows, drive letters, UNC paths and a leading separator count as a root
+#[cfg(windows)]
+#[test]
+fn test_full_path_glob_windows_roots_do_not_warn() {
+    let te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);
+
+    for pattern in [
+        r"C:\**\a.foo",
+        "C:/**/a.foo",
+        r"\\server\share\**\a.foo",
+        "/**/a.foo",
+        "?:/**/a.foo",
+    ] {
+        let output = te.assert_success_and_get_output(".", &["--glob", "--full-path", pattern]);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "",
+            "pattern: {pattern}"
+        );
+    }
+
+    // A drive-relative pattern has no root, so it can never match.
+    te.assert_error(
+        &["--glob", "--full-path", "C:a.foo"],
+        "[fd warning]: With --full-path, the glob pattern 'C:a.foo' has to match the whole \
+         absolute path, so it will not lead to any search results.",
+    );
+}
+
 #[test]
 fn test_smart_case_glob_searches() {
     let te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);

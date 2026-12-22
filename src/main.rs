@@ -101,6 +101,9 @@ fn run() -> Result<ExitCode> {
     }
 
     let pattern_type = determine_pattern_type(&opts);
+    if opts.full_path && pattern_type == PatternType::Glob {
+        warn_if_glob_cannot_match_full_path(&patterns);
+    }
     // The search will be case-sensitive if the command line flag is set or
     // if any of the patterns has an uppercase character (smart case).
     let ignore_case = opts.ignore_case
@@ -220,6 +223,30 @@ fn ensure_single_search_pattern_is_not_a_path(pattern: &str) -> Result<()> {
         ))
     } else {
         Ok(())
+    }
+}
+
+/// With `--full-path`, a glob has to match the whole absolute path of an entry, so
+/// a pattern like `foo.txt` silently finds nothing. Warn about every pattern that
+/// starts with a literal character and has no root, since such a pattern can never
+/// match an absolute path. Whether a pattern has a root is decided by
+/// `Path::has_root`, which follows the rules of the platform fd runs on. On Windows
+/// that covers drive letters (`C:\` and `C:/`), UNC paths and a leading `\` or `/`.
+///
+/// See https://github.com/sharkdp/fd/issues/1650.
+fn warn_if_glob_cannot_match_full_path(patterns: &[String]) {
+    for pattern in patterns {
+        // A leading glob metacharacter (or a `\` escape) could match the root.
+        let starts_with_meta = pattern.starts_with(['*', '?', '[', '{', '\\']);
+        if pattern.is_empty() || starts_with_meta || Path::new(pattern).has_root() {
+            continue;
+        }
+        eprintln!(
+            "[fd warning]: With --full-path, the glob pattern '{pattern}' has to match \
+             the whole absolute path, so it will not lead to any search results.\n\n\
+             If you want to match '{pattern}' at any depth, use:\n\n  \
+             fd --full-path --glob '**/{pattern}'"
+        );
     }
 }
 
