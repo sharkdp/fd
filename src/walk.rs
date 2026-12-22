@@ -123,6 +123,10 @@ impl BatchSender {
 const MAX_BUFFER_LENGTH: usize = 1000;
 /// Default duration until output buffering switches to streaming.
 const DEFAULT_MAX_BUFFER_TIME: Duration = Duration::from_millis(100);
+/// How long to wait for more results before flushing unflushed output in streaming mode.
+/// Keeps the output line-by-line interactive without a flush per entry, which matters when
+/// the walker is slower than the receiver (e.g. `--threads=1`).
+const FLUSH_DEBOUNCE_TIME: Duration = Duration::from_millis(50);
 
 /// Wrapper for the receiver thread's buffering behavior.
 struct ReceiverBuffer<'a, W> {
@@ -142,6 +146,10 @@ struct ReceiverBuffer<'a, W> {
     deadline: Instant,
     /// The buffer of quickly received paths.
     buffer: Vec<DirEntry>,
+    /// Whether something was written since the last flush.
+    dirty: bool,
+    /// When the output was last flushed, used to bound the streaming latency.
+    last_flush: Instant,
     /// Result count.
     num_results: usize,
 }
@@ -164,6 +172,8 @@ impl<'a, W: Write> ReceiverBuffer<'a, W> {
             mode: ReceiverMode::Buffering,
             deadline,
             buffer: Vec::with_capacity(MAX_BUFFER_LENGTH),
+            dirty: false,
+            last_flush: Instant::now(),
             num_results: 0,
         }
     }
@@ -186,8 +196,15 @@ impl<'a, W: Write> ReceiverBuffer<'a, W> {
                 self.rx.recv_deadline(self.deadline)
             }
             ReceiverMode::Streaming => {
-                // Wait however long it takes for a result
-                Ok(self.rx.recv()?)
+                // With unflushed output, wait only briefly for more results so that a slow
+                // walker does not cost us one flush per entry; a timeout means "nothing more
+                // is ready right now", which is exactly when the caller flushes. Without
+                // pending output there is nothing to debounce, so block as before.
+                if self.dirty {
+                    self.rx.recv_timeout(FLUSH_DEBOUNCE_TIME)
+                } else {
+                    Ok(self.rx.recv()?)
+                }
             }
         }
     }
@@ -230,13 +247,20 @@ impl<'a, W: Write> ReceiverBuffer<'a, W> {
                     }
                 }
 
-                // If we don't have another batch ready, flush before waiting
-                if self.mode == ReceiverMode::Streaming && self.rx.is_empty() {
-                    self.flush()?;
+                // In streaming mode output is flushed by the debounce in `recv` (on timeout)
+                // and by `flush_if_due`, so a steady stream of results does not starve the
+                // reader either. Buffering mode flushes when it switches to streaming.
+                if self.mode == ReceiverMode::Streaming {
+                    self.flush_if_due()?;
                 }
             }
             Err(RecvTimeoutError::Timeout) => {
-                self.stream()?;
+                // Nothing more is ready right now: either leave buffering mode, or (already
+                // streaming) push out whatever is pending.
+                match self.mode {
+                    ReceiverMode::Buffering => self.stream()?,
+                    ReceiverMode::Streaming => self.flush()?,
+                }
             }
             Err(RecvTimeoutError::Disconnected) => {
                 return self.stop();
@@ -248,6 +272,7 @@ impl<'a, W: Write> ReceiverBuffer<'a, W> {
 
     /// Output a path.
     fn print(&mut self, entry: &DirEntry) -> Result<(), ExitCode> {
+        self.dirty = true;
         if let Err(e) = output::print_entry(&mut self.stdout, entry, self.config)
             && e.kind() != ::std::io::ErrorKind::BrokenPipe
         {
@@ -281,6 +306,9 @@ impl<'a, W: Write> ReceiverBuffer<'a, W> {
         if self.mode == ReceiverMode::Buffering {
             self.buffer.sort();
             self.stream()?;
+        } else {
+            // The senders are done, but streaming output may still sit in the writer.
+            self.flush()?;
         }
 
         if self.config.quiet {
@@ -292,9 +320,23 @@ impl<'a, W: Write> ReceiverBuffer<'a, W> {
 
     /// Flush stdout if necessary.
     fn flush(&mut self) -> Result<(), ExitCode> {
+        self.last_flush = Instant::now();
+        if !self.dirty {
+            return Ok(());
+        }
+        self.dirty = false;
         if self.stdout.flush().is_err() {
             // Probably a broken pipe. Exit gracefully.
             return Err(ExitCode::GeneralError);
+        }
+        Ok(())
+    }
+
+    /// Flush pending output once it has been sitting for a while, so a steady stream of
+    /// results cannot starve the reader of the debounce in `recv`.
+    fn flush_if_due(&mut self) -> Result<(), ExitCode> {
+        if self.dirty && self.last_flush.elapsed() >= FLUSH_DEBOUNCE_TIME {
+            self.flush()?;
         }
         Ok(())
     }
