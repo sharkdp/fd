@@ -100,6 +100,37 @@ pub fn is_existing_directory(path: &Path) -> bool {
     path.is_dir() && (path.file_name().is_some() || path.normalize().is_ok())
 }
 
+/// Fallback for [`is_existing_directory`] on `.`, for when the current directory's
+/// absolute path cannot be resolved even though the directory itself is perfectly
+/// valid. This happens when the real root is unreachable from inside another mount
+/// namespace, e.g. when entering a container via `/proc/PID/root` without `chroot`
+/// or `setns`, or after calling `chroot()` without a matching `chdir()`.
+///
+/// In that case, trust the shell-provided `$PWD`, as long as it demonstrably points
+/// at the same directory as `.` (so a stale `$PWD` left over after the real CWD was
+/// deleted, or pointing elsewhere, is still rejected).
+pub fn pwd_env_matches_current_dir() -> bool {
+    let Some(pwd) = env::var_os("PWD") else {
+        return false;
+    };
+    path_matches_current_dir(Path::new(&pwd))
+}
+
+#[cfg(unix)]
+fn path_matches_current_dir(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    let (Ok(given_meta), Ok(cwd_meta)) = (fs::metadata(path), fs::metadata(".")) else {
+        return false;
+    };
+    given_meta.dev() == cwd_meta.dev() && given_meta.ino() == cwd_meta.ino()
+}
+
+#[cfg(not(unix))]
+fn path_matches_current_dir(_path: &Path) -> bool {
+    false
+}
+
 pub fn is_empty(entry: &dir_entry::DirEntry) -> bool {
     if let Some(file_type) = entry.file_type() {
         if file_type.is_dir() {
@@ -195,6 +226,39 @@ mod tests {
             strip_current_dir(Path::new("foo/bar/baz")),
             Path::new("foo/bar/baz")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn path_matches_current_dir_same_directory_via_different_path() {
+        use super::path_matches_current_dir;
+        use std::env;
+
+        let cwd = env::current_dir().unwrap();
+        // "." and the absolute path to the same directory are different `Path`s,
+        // but must still compare equal (this is the common case: a shell's $PWD
+        // is normally the absolute path fd's own cwd already resolves to).
+        assert!(path_matches_current_dir(&cwd));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn path_matches_current_dir_rejects_a_different_directory() {
+        use super::path_matches_current_dir;
+
+        // A stale or unrelated $PWD (e.g. left over after the real CWD was
+        // deleted) must not be accepted as a match.
+        assert!(!path_matches_current_dir(Path::new("/")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn path_matches_current_dir_rejects_a_nonexistent_path() {
+        use super::path_matches_current_dir;
+
+        assert!(!path_matches_current_dir(Path::new(
+            "/this/path/does/not/exist/fd-test"
+        )));
     }
 }
 
