@@ -147,7 +147,7 @@ By default, *fd* only matches the filename of each file. However, using the `--f
 you can match against the full path.
 
 ```bash
-> fd -p -g '**/.git/config'
+> fd -u -p -g '**/.git/config'
 > fd -p '.*/lesson-\d+/[a-z]+.(jpg|png)'
 ```
 
@@ -212,7 +212,7 @@ See below for more details on the placeholder syntax.
 The terminal output of commands run from parallel threads using `-x` will not be interlaced or garbled,
 so `fd -x` can be used to rudimentarily parallelize a task run over many files.
 An example of this is calculating the checksum of each individual file within a directory.
-```
+``` bash
 fd -tf -x md5sum > file_checksums.txt
 ```
 
@@ -307,11 +307,11 @@ This is the output of `fd -h`. To see the full set of command-line options, use 
 also includes a much more detailed help text.
 
 ```
-Usage: fd [OPTIONS] [pattern [path]...]
+Usage: fd [OPTIONS] [pattern] [path]...
 
 Arguments:
   [pattern]  the search pattern (a regular expression, unless '--glob' is used; optional)
-  [path]...  the root directories for the filesystem search (optional)
+  [path]...  the root directories for the filesystem search (optional, requires pattern first)
 
 Options:
   -H, --hidden                     Search hidden files and directories
@@ -448,6 +448,23 @@ a (temporary) shell script.
 
 Depending on your shell, you may need to quote the placeholders (`{}`, `{/}`, `{//}`,
 `{.}`, `{/.}`) to prevent the shell from interpreting them before `fd` sees them.
+
+### `fd` crashes when another memory allocator is preloaded
+
+The released Linux binaries use jemalloc, through the `use-jemalloc` feature, which is enabled by default for
+some targets. Preloading a different allocator while jemalloc is compiled in is not supported, for example
+
+``` bash
+> LD_PRELOAD=/usr/bin/mimalloc fd
+```
+
+makes the two disagree about which of them owns an allocation, and `fd` crashes. `fd` cannot detect
+this and report it, because the preloaded library is already answering its first allocation. To run
+with a preloaded allocator, build without jemalloc:
+
+``` bash
+> cargo build --release --no-default-features
+```
 
 ## Integration with other programs
 
@@ -659,7 +676,7 @@ port install fd
 
 You can download pre-built binaries from the [release page](https://github.com/sharkdp/fd/releases).
 
-Alternatively, you can install `fd` via [Scoop](http://scoop.sh):
+Alternatively, you can install `fd` via [Scoop](https://scoop.sh):
 ```
 scoop install fd
 ```
@@ -674,9 +691,11 @@ Or via [Winget](https://learn.microsoft.com/en-us/windows/package-manager/):
 winget install sharkdp.fd
 ```
 
+After Scoop, Chocolatey, or Winget install, open a **new** terminal so `PATH` picks up the `fd` shim.
+
 ### On GuixOS
 
-You can install [the fd package](https://guix.gnu.org/en/packages/fd-8.1.1/) from the official repo:
+You can install [the fd package](https://packages.guix.gnu.org/packages/fd/) from the official repo:
 ```
 guix install fd
 ```
@@ -723,7 +742,7 @@ With Rust's package manager [cargo](https://github.com/rust-lang/cargo), you can
 ```
 cargo install fd-find
 ```
-Note that rust version *1.77.2* or later is required.
+Note that rust version *1.90.0* or later is required.
 
 `make` is also needed for the build.
 
