@@ -523,8 +523,10 @@ mod tests {
         );
         assert!(
             lines
-                .chunks_exact(2)
-                .all(|chunk| chunk == ["first", "second"]),
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .all(|chunk| *chunk == ["first", "second"]),
             "expected each batch to run commands in CLI order, got {lines:?}"
         );
     }
