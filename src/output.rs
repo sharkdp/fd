@@ -114,6 +114,74 @@ fn print_entry_format_base<W: Write>(
     )
 }
 
+#[cfg(unix)]
+fn write_path_bytes_with_separator<W: Write>(
+    stdout: &mut W,
+    path: &[u8],
+    separator: &str,
+) -> io::Result<()> {
+    let separator = separator.as_bytes();
+    let mut start = 0;
+    for (index, &byte) in path.iter().enumerate() {
+        if byte == b'/' {
+            stdout.write_all(&path[start..index])?;
+            stdout.write_all(separator)?;
+            start = index + 1;
+        }
+    }
+    stdout.write_all(&path[start..])
+}
+
+#[cfg(unix)]
+fn print_entry_colorized_raw<W: Write>(
+    stdout: &mut W,
+    entry: &DirEntry,
+    config: &Config,
+    ls_colors: &LsColors,
+) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = entry.stripped_path(config);
+    let path_bytes = path.as_os_str().as_bytes();
+    let mut offset = 0;
+    if let Some(parent) = path.parent() {
+        offset = parent.as_os_str().as_bytes().len();
+        while offset < path_bytes.len() && path_bytes[offset] == b'/' {
+            offset += 1;
+        }
+    }
+
+    if offset > 0 {
+        let style = ls_colors
+            .style_for_indicator(Indicator::Directory)
+            .map(Style::to_nu_ansi_term_style)
+            .unwrap_or_default();
+        write!(stdout, "{}", style.prefix())?;
+        // This branch is only entered when a path separator is configured.
+        write_path_bytes_with_separator(
+            stdout,
+            &path_bytes[..offset],
+            config.path_separator.as_deref().unwrap(),
+        )?;
+        write!(stdout, "{}", style.suffix())?;
+    }
+
+    let style = entry
+        .style(ls_colors)
+        .map(Style::to_nu_ansi_term_style)
+        .unwrap_or_default();
+    write!(stdout, "{}", style.prefix())?;
+    stdout.write_all(&path_bytes[offset..])?;
+    write!(stdout, "{}", style.suffix())?;
+
+    print_trailing_slash(
+        stdout,
+        entry,
+        config,
+        ls_colors.style_for_indicator(Indicator::Directory),
+    )
+}
+
 // TODO: this function is performance critical and can probably be optimized
 fn print_entry_colorized<W: Write>(
     stdout: &mut W,
@@ -121,6 +189,11 @@ fn print_entry_colorized<W: Write>(
     config: &Config,
     ls_colors: &LsColors,
 ) -> io::Result<()> {
+    #[cfg(unix)]
+    if !config.interactive_terminal && config.path_separator.is_some() {
+        return print_entry_colorized_raw(stdout, entry, config, ls_colors);
+    }
+
     let mut offset = 0;
     let path = entry.stripped_path(config);
     let path_str = path.to_string_lossy();
