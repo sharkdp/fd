@@ -3257,6 +3257,34 @@ fn test_invalid_cwd() {
     }
 }
 
+/// --full-path with absolute search roots does not need a resolvable cwd
+#[test]
+#[cfg(all(unix, not(target_os = "illumos")))]
+fn test_full_path_absolute_root_in_deleted_cwd() {
+    let te = TestEnv::new(&[], &["foo"]);
+
+    let root = te.test_root().join("gone");
+    fs::create_dir(&root).unwrap();
+
+    let output = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(r#"cd "$1" && rmdir "$1" && exec "$2" --full-path "$3" "$4""#)
+        .arg("sh")
+        .arg(&root)
+        .arg(te.test_exe())
+        .arg("foo")
+        .arg(te.test_root())
+        .output()
+        .unwrap();
+
+    if !output.status.success() {
+        panic!("fd failed: {}", String::from_utf8_lossy(&output.stderr));
+    }
+
+    let expected = format!("{}\n", te.test_root().join("foo").display());
+    assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+}
+
 /// Test behavior of .git directory with various flags
 #[test]
 fn test_git_dir() {

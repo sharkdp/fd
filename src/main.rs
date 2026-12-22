@@ -109,7 +109,7 @@ fn run() -> Result<ExitCode> {
                 .iter()
                 .any(|pat| pattern_has_uppercase_char(pattern_type, pat)));
 
-    let config = construct_config(opts)?;
+    let config = construct_config(opts, &search_paths)?;
 
     ensure_use_hidden_option_for_leading_dot_pattern(&patterns, &config, pattern_type)?;
 
@@ -249,7 +249,7 @@ fn check_path_separator_length(path_separator: Option<&str>) -> Result<()> {
     }
 }
 
-fn construct_config(mut opts: Opts) -> Result<Config> {
+fn construct_config(mut opts: Opts, search_paths: &[std::path::PathBuf]) -> Result<Config> {
     let path_separator = opts
         .path_separator
         .take()
@@ -294,16 +294,28 @@ fn construct_config(mut opts: Opts) -> Result<Config> {
     let command = extract_command(&mut opts, colored_output)?;
     let has_command = command.is_some();
 
-    let full_path_base = if opts.full_path {
-        Some(env::current_dir().context(
-            "Could not determine current directory. \
-             This is required for --full-path.",
-        )?)
+    let full_path = opts.full_path;
+    let full_path_base = if full_path {
+        match env::current_dir() {
+            Ok(cwd) => Some(cwd),
+            Err(_) if search_paths.iter().all(|path| path.is_absolute()) => {
+                // Absolute search paths produce absolute entries, so no base is needed
+                // to build the full path for matching.
+                None
+            }
+            Err(err) => {
+                return Err(err).context(
+                    "Could not determine current directory. \
+                     This is required for --full-path.",
+                );
+            }
+        }
     } else {
         None
     };
 
     Ok(Config {
+        full_path,
         full_path_base,
         ignore_hidden: !opts.hidden,
         read_fdignore: !opts.no_ignore,
