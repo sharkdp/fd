@@ -3050,6 +3050,39 @@ fn test_format_invalid_utf8() {
     );
 }
 
+/// --path-separator must not corrupt non-UTF-8 path bytes when stdout is piped
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn test_path_separator_invalid_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let dirs = &["test1"];
+    let files = &[];
+    let te = TestEnv::new(dirs, files);
+
+    fs::File::create(
+        te.test_root()
+            .join(OsStr::from_bytes(b"test1/test_\xFEinvalid.txt")),
+    )
+    .unwrap();
+
+    te.assert_output_raw(
+        &["", "test1/", "--path-separator=/"],
+        b"test1/test_\xFEinvalid.txt\n",
+    );
+
+    te.assert_output_raw(
+        &["", "test1/", "--path-separator=#"],
+        b"test1#test_\xFEinvalid.txt\n",
+    );
+
+    te.assert_output_raw(
+        &["", "test1/", "--print0", "--path-separator=#"],
+        b"test1#test_\xFEinvalid.txt\0",
+    );
+}
+
 #[test]
 fn test_list_details() {
     let te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);
