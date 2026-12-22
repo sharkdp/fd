@@ -502,7 +502,11 @@ impl WorkerState {
                 // Check the name first, since it doesn't require metadata
                 let entry_path = entry.path();
 
-                let search_str = search_str_for_entry(entry_path, config.full_path_base.as_deref());
+                let search_str = search_str_for_entry(
+                    entry_path,
+                    config.full_path,
+                    config.full_path_base.as_deref(),
+                );
 
                 if !patterns.matches_path(&search_str) {
                     return WalkState::Continue;
@@ -683,16 +687,18 @@ fn broken_symlink_from_err(mut err: ignore::Error) -> Result<DirEntry, ignore::E
 
 fn search_str_for_entry<'a>(
     entry_path: &'a std::path::Path,
+    full_path: bool,
     full_path_base: Option<&std::path::Path>,
 ) -> Cow<'a, OsStr> {
-    if let Some(cwd) = full_path_base {
-        // If full_path_base is some, that means that we need to return
-        // the absolute path
+    if full_path {
         if entry_path.is_absolute() {
             return Cow::Borrowed(entry_path.as_os_str());
         }
         let path = entry_path.strip_prefix(".").unwrap_or(entry_path);
-        Cow::Owned(cwd.join(path).into())
+        match full_path_base {
+            Some(cwd) => Cow::Owned(cwd.join(path).into()),
+            None => Cow::Owned(path.as_os_str().to_owned()),
+        }
     } else {
         match entry_path.file_name() {
             Some(filename) => Cow::Borrowed(filename),
@@ -723,7 +729,7 @@ mod tests {
     fn search_str_for_entry_with_relative_path() {
         let full_path_base = Some(Path::new("/home/user"));
         assert_eq!(
-            search_str_for_entry(Path::new("foo/bar"), full_path_base),
+            search_str_for_entry(Path::new("foo/bar"), true, full_path_base),
             PathBuf::from("/home/user/foo/bar")
         );
     }
@@ -732,7 +738,7 @@ mod tests {
     fn search_str_for_entry_strips_dot_prefix() {
         let full_path_base = Some(Path::new("/home/user"));
         assert_eq!(
-            search_str_for_entry(Path::new("./foo/bar"), full_path_base),
+            search_str_for_entry(Path::new("./foo/bar"), true, full_path_base),
             PathBuf::from("/home/user/foo/bar")
         );
     }
@@ -741,7 +747,15 @@ mod tests {
     fn search_str_for_entry_with_absolute_path() {
         let full_path_base = Some(Path::new("/home/user"));
         assert_eq!(
-            search_str_for_entry(Path::new("/absolute/path"), full_path_base),
+            search_str_for_entry(Path::new("/absolute/path"), true, full_path_base),
+            PathBuf::from("/absolute/path")
+        );
+    }
+
+    #[test]
+    fn search_str_full_path_absolute_without_base() {
+        assert_eq!(
+            search_str_for_entry(Path::new("/absolute/path"), true, None),
             PathBuf::from("/absolute/path")
         );
     }
@@ -749,7 +763,7 @@ mod tests {
     #[test]
     fn search_str_no_base_dir() {
         assert_eq!(
-            search_str_for_entry(Path::new("./foo/bar"), None),
+            search_str_for_entry(Path::new("./foo/bar"), false, None),
             PathBuf::from("bar")
         );
     }
@@ -757,7 +771,7 @@ mod tests {
     #[test]
     fn search_str_no_base_dir_with_plain_relative_path() {
         assert_eq!(
-            search_str_for_entry(Path::new("foo/bar"), None),
+            search_str_for_entry(Path::new("foo/bar"), false, None),
             PathBuf::from("bar")
         );
     }
@@ -765,7 +779,7 @@ mod tests {
     #[test]
     fn search_str_no_base_dir_with_file_in_current_dir() {
         assert_eq!(
-            search_str_for_entry(Path::new("foo"), None),
+            search_str_for_entry(Path::new("foo"), false, None),
             PathBuf::from("foo")
         );
     }

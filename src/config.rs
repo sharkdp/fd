@@ -12,8 +12,11 @@ use crate::fmt::FormatTemplate;
 
 /// Configuration options for *fd*.
 pub struct Config {
+    /// Whether the search pattern is matched against the full path.
+    pub full_path: bool,
+
     /// Cached current working directory for absolute path construction.
-    /// Populated when `--full-path` is set; `None` means search by filename only.
+    /// Populated when `--full-path` is set and the current directory is resolvable.
     pub full_path_base: Option<PathBuf>,
 
     /// Whether to ignore hidden files and directories (or not).
