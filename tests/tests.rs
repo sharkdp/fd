@@ -3050,7 +3050,7 @@ fn test_format_invalid_utf8() {
     );
 }
 
-/// --color with non-utf8 paths writes the raw bytes when the output is piped
+/// --color with non-utf8 paths escapes invalid bytes as \xNN
 ///
 /// Note:
 /// - the test is disabled on Darwin/OSX, since it coerces file names to UTF-8,
@@ -3075,7 +3075,7 @@ fn test_color_invalid_utf8() {
 
     te.assert_output_raw(
         &["", "test1/", "--color", "always"],
-        b"\x1b[1;34mtest1/\x1b[0mtest_\xFEinvalid.txt\n",
+        b"\x1b[1;34mtest1/\x1b[0mtest_\\xFEinvalid.txt\n",
     );
 }
 
