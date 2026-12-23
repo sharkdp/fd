@@ -1,5 +1,7 @@
 //! TTY-output sanitization to prevent terminal escape injection via filenames.
 
+#[cfg(unix)]
+use std::borrow::Cow;
 use std::fmt::{Display, Formatter, Write};
 
 /// True for any char that is neither printable nor permitted whitespace (only HT).
@@ -23,26 +25,29 @@ fn needs_escape(c: char) -> bool {
         )
 }
 
+/// Write the escaped form of `c` to `f`.
+fn write_escaped_char<W: Write>(f: &mut W, c: char) -> std::fmt::Result {
+    let v = c as u32;
+    if v <= 0xFF {
+        write!(f, "\\x{v:02X}")
+    } else {
+        write!(f, "\\u{{{v:04X}}}")
+    }
+}
+
 /// Write the sanitized contents of `raw` to `f`.
-pub fn write_sanitized(f: &mut std::fmt::Formatter<'_>, raw: &str) -> std::fmt::Result {
+pub fn write_sanitized<W: Write>(f: &mut W, raw: &str) -> std::fmt::Result {
     // Would it be faster to do a pass to see if we don't need an escape and write
     // the whole string first? Maybe with a faster check just for non-control ASCII?
     for c in raw.chars() {
         if needs_escape(c) {
-            let v = c as u32;
-            if v <= 0xFF {
-                write!(f, "\\x{v:02X}")?;
-            } else {
-                write!(f, "\\u{{{v:04X}}}")?;
-            }
+            write_escaped_char(f, c)?;
         } else {
             f.write_char(c)?;
         }
     }
     Ok(())
 }
-
-// TODO: add something to sanitize paths directly instead of as strings.
 
 /// A wrapper type that sanitizes the output to Display
 pub(crate) struct SanitizedStr<'a> {
@@ -69,6 +74,42 @@ pub fn sanitize_for_term(raw: &str, is_terminal: bool) -> SanitizedStr<'_> {
         raw,
         is_safe: !is_terminal,
     }
+}
+
+/// Sanitize path bytes for display. Control and format characters are
+/// escaped as in [`write_sanitized`]; bytes that are not valid UTF-8 are
+/// escaped as `\xNN` instead of being replaced with U+FFFD, so the output
+/// still identifies the file.
+#[cfg(unix)]
+pub fn sanitize_bytes_for_term(raw: &[u8]) -> Cow<'_, str> {
+    if let Ok(raw_str) = std::str::from_utf8(raw) {
+        return if raw_str.chars().any(needs_escape) {
+            let mut out = String::with_capacity(raw_str.len() + 8);
+            // Writing to a String cannot fail.
+            let _ = write_sanitized(&mut out, raw_str);
+            Cow::Owned(out)
+        } else {
+            Cow::Borrowed(raw_str)
+        };
+    }
+
+    let mut out = String::with_capacity(raw.len() + 16);
+    let mut rest = raw;
+    while let Err(err) = std::str::from_utf8(rest) {
+        let valid_len = err.valid_up_to();
+        // `valid_up_to` bytes are valid UTF-8.
+        let valid = std::str::from_utf8(&rest[..valid_len]).unwrap();
+        let _ = write_sanitized(&mut out, valid);
+        let invalid_len = err.error_len().unwrap_or(rest.len() - valid_len);
+        for byte in &rest[valid_len..valid_len + invalid_len] {
+            let _ = write!(out, "\\x{byte:02X}");
+        }
+        rest = &rest[valid_len + invalid_len..];
+    }
+    if !rest.is_empty() {
+        let _ = write_sanitized(&mut out, std::str::from_utf8(rest).unwrap());
+    }
+    Cow::Owned(out)
 }
 
 #[cfg(test)]
@@ -179,5 +220,26 @@ mod tests {
         assert_eq!(out, attack);
         // TTY context: escapes apply.
         assert_eq!(sanitize_for_term(attack, true).to_string(), "x\\x1By");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sanitize_bytes_escapes_non_utf8_and_controls() {
+        assert_eq!(
+            &*sanitize_bytes_for_term(b"test1/test_\xFEinvalid.txt"),
+            "test1/test_\\xFEinvalid.txt"
+        );
+        assert_eq!(&*sanitize_bytes_for_term(b"a\x1b.txt"), "a\\x1B.txt");
+        assert_eq!(
+            &*sanitize_bytes_for_term("stra\u{202E}ng".as_bytes()),
+            "str\\u{202E}ng"
+        );
+        // Incomplete multi-byte sequence at the end.
+        assert_eq!(&*sanitize_bytes_for_term(b"a\xE2\x82"), "a\\xE2\\x82");
+        // Valid UTF-8 with nothing to escape stays borrowed.
+        assert!(matches!(
+            sanitize_bytes_for_term(b"plain.txt"),
+            Cow::Borrowed(_)
+        ));
     }
 }
