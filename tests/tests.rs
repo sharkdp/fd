@@ -2144,6 +2144,43 @@ fn test_exec() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn test_exec_preserves_single_quotes_for_msys2_commands() {
+    if std::process::Command::new("bash")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        // The MSYS2/Cygwin argument parser is only exercised by an MSYS2
+        // executable such as bash.
+        return;
+    }
+    let temp_dir = tempfile::tempdir().unwrap();
+    fs::File::create(temp_dir.path().join("a.foo")).unwrap();
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_fd"))
+        .current_dir(temp_dir.path())
+        .args([
+            "--no-global-ignore-file",
+            "a",
+            "--exec",
+            "bash",
+            "-c",
+            "echo \"$1\"",
+            "--",
+            "hello'world'",
+        ])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "hello'world'"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn test_exec_no_extension_placeholder_keeps_dash_prefix() {

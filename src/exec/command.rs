@@ -1,7 +1,7 @@
 use std::io;
 use std::io::Write;
 
-use argmax::Command;
+use super::sys_command::Command;
 
 use crate::exit_codes::ExitCode;
 
