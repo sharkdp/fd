@@ -1,5 +1,6 @@
 //! TTY-output sanitization to prevent terminal escape injection via filenames.
 
+#[cfg(unix)]
 use std::borrow::Cow;
 use std::fmt::{Display, Formatter, Write};
 
@@ -82,13 +83,14 @@ pub fn sanitize_for_term(raw: &str, is_terminal: bool) -> SanitizedStr<'_> {
 #[cfg(unix)]
 pub fn sanitize_bytes_for_term(raw: &[u8]) -> Cow<'_, str> {
     if let Ok(raw_str) = std::str::from_utf8(raw) {
-        if !raw_str.chars().any(needs_escape) {
-            return Cow::Borrowed(raw_str);
-        }
-        let mut out = String::with_capacity(raw_str.len() + 8);
-        // Writing to a String cannot fail.
-        let _ = write_sanitized(&mut out, raw_str);
-        return Cow::Owned(out);
+        return if raw_str.chars().any(needs_escape) {
+            let mut out = String::with_capacity(raw_str.len() + 8);
+            // Writing to a String cannot fail.
+            let _ = write_sanitized(&mut out, raw_str);
+            Cow::Owned(out)
+        } else {
+            Cow::Borrowed(raw_str)
+        };
     }
 
     let mut out = String::with_capacity(raw.len() + 16);
