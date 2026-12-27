@@ -13,6 +13,26 @@ pub fn pattern_has_uppercase_char(pattern: &str) -> bool {
 
 struct UppercaseVisitor(bool);
 
+fn is_uppercase_or_titlecase(c: char) -> bool {
+    c.is_uppercase() || c.to_lowercase().ne(std::iter::once(c))
+}
+
+fn unicode_class_is_uppercase(class: &regex_syntax::ast::ClassUnicode) -> bool {
+    use regex_syntax::ast::ClassUnicodeKind;
+
+    match &class.kind {
+        ClassUnicodeKind::Named(name) => matches!(
+            name.to_ascii_lowercase().replace(['_', '-'], "").as_str(),
+            "lu" | "upper" | "uppercase" | "uppercaseletter"
+        ),
+        ClassUnicodeKind::NamedValue { value, .. } => matches!(
+            value.to_ascii_lowercase().replace(['_', '-'], "").as_str(),
+            "lu" | "upper" | "uppercase" | "uppercaseletter"
+        ),
+        ClassUnicodeKind::OneLetter(_) => false,
+    }
+}
+
 impl regex_syntax::ast::Visitor for UppercaseVisitor {
     type Output = bool;
     type Err = std::convert::Infallible;
@@ -23,7 +43,10 @@ impl regex_syntax::ast::Visitor for UppercaseVisitor {
 
     fn visit_pre(&mut self, ast: &regex_syntax::ast::Ast) -> Result<(), Self::Err> {
         if let regex_syntax::ast::Ast::Literal(literal) = ast {
-            self.0 |= literal.c.is_uppercase();
+            self.0 |= is_uppercase_or_titlecase(literal.c);
+        }
+        if let regex_syntax::ast::Ast::ClassUnicode(class) = ast {
+            self.0 |= unicode_class_is_uppercase(class);
         }
         Ok(())
     }
@@ -35,10 +58,14 @@ impl regex_syntax::ast::Visitor for UppercaseVisitor {
         use regex_syntax::ast::ClassSetItem;
 
         self.0 |= match item {
-            ClassSetItem::Literal(literal) => literal.c.is_uppercase(),
+            ClassSetItem::Literal(literal) => is_uppercase_or_titlecase(literal.c),
             ClassSetItem::Range(range) => {
                 range.start.c.is_uppercase() || range.end.c.is_uppercase()
             }
+            ClassSetItem::Ascii(class) => {
+                matches!(class.kind, regex_syntax::ast::ClassAsciiKind::Upper)
+            }
+            ClassSetItem::Unicode(class) => unicode_class_is_uppercase(class),
             _ => false,
         };
         Ok(())
@@ -127,4 +154,17 @@ fn pattern_has_uppercase_char_inline_flags() {
     for pattern in ["(?i)Foo", "(?i)[A-Z]", r"(?i)\x46oo", "(?i)É"] {
         assert!(pattern_has_uppercase_char(pattern), "{pattern}");
     }
+}
+
+#[test]
+fn pattern_has_uppercase_char_character_classes() {
+    for pattern in [r"[[:upper:]]", r"\p{Lu}", r"\p{Uppercase}"] {
+        assert!(pattern_has_uppercase_char(pattern), "{pattern}");
+    }
+}
+
+#[test]
+fn pattern_has_uppercase_char_titlecase_literal() {
+    assert!(pattern_has_uppercase_char("ǅ"));
+    assert!(pattern_has_uppercase_char("[ǅ]"));
 }
