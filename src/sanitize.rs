@@ -232,7 +232,7 @@ mod tests {
         assert_eq!(&*sanitize_bytes_for_term(b"a\x1b.txt"), "a\\x1B.txt");
         assert_eq!(
             &*sanitize_bytes_for_term("stra\u{202E}ng".as_bytes()),
-            "str\\u{202E}ng"
+            "stra\\u{202E}ng"
         );
         // Incomplete multi-byte sequence at the end.
         assert_eq!(&*sanitize_bytes_for_term(b"a\xE2\x82"), "a\\xE2\\x82");

@@ -145,13 +145,7 @@ fn print_entry_colorized<W: Write>(
             .map(Style::to_nu_ansi_term_style)
             .unwrap_or_default();
         // We explicitly use prefix/suffix instead of paint so that we can use Sanitized
-        write!(
-            stdout,
-            "{}{}{}",
-            style.prefix(),
-            parent_str,
-            style.suffix()
-        )?;
+        write!(stdout, "{}{}{}", style.prefix(), parent_str, style.suffix())?;
     }
 
     let style = entry
