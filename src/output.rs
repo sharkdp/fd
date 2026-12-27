@@ -8,6 +8,8 @@ use crate::dir_entry::DirEntry;
 use crate::fmt::FormatTemplate;
 use crate::hyperlink::PathUrl;
 use crate::sanitize::sanitize_for_term;
+#[cfg(unix)]
+use crate::sanitize::write_sanitized_bytes;
 
 // TODO: when std::path::SEPARATORS is stabilized, use that.
 // See https://github.com/rust-lang/rust/issues/153106
@@ -114,7 +116,76 @@ fn print_entry_format_base<W: Write>(
     )
 }
 
+#[cfg(unix)]
+fn replace_path_separator_bytes(path: &[u8], new_path_separator: &str) -> Vec<u8> {
+    let separator = new_path_separator.as_bytes();
+    let mut result = Vec::with_capacity(path.len());
+    for &byte in path {
+        if byte == b'/' {
+            result.extend_from_slice(separator);
+        } else {
+            result.push(byte);
+        }
+    }
+    result
+}
+
 // TODO: this function is performance critical and can probably be optimized
+#[cfg(unix)]
+fn print_entry_colorized<W: Write>(
+    stdout: &mut W,
+    entry: &DirEntry,
+    config: &Config,
+    ls_colors: &LsColors,
+) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = entry.stripped_path(config);
+    let path_bytes = path.as_os_str().as_bytes();
+    let mut offset = 0;
+    if let Some(parent) = path.parent() {
+        offset = parent.as_os_str().as_bytes().len();
+        while offset < path_bytes.len() && path_bytes[offset] == b'/' {
+            offset += 1;
+        }
+    }
+
+    if offset > 0 {
+        let parent_bytes: Cow<'_, [u8]> = if let Some(ref separator) = config.path_separator {
+            Cow::Owned(replace_path_separator_bytes(
+                &path_bytes[..offset],
+                separator,
+            ))
+        } else {
+            Cow::Borrowed(&path_bytes[..offset])
+        };
+        let style = ls_colors
+            .style_for_indicator(Indicator::Directory)
+            .map(Style::to_nu_ansi_term_style)
+            .unwrap_or_default();
+        write!(stdout, "{}", style.prefix())?;
+        write_sanitized_bytes(stdout, &parent_bytes)?;
+        write!(stdout, "{}", style.suffix())?;
+    }
+
+    let style = entry
+        .style(ls_colors)
+        .map(Style::to_nu_ansi_term_style)
+        .unwrap_or_default();
+    write!(stdout, "{}", style.prefix())?;
+    write_sanitized_bytes(stdout, &path_bytes[offset..])?;
+    write!(stdout, "{}", style.suffix())?;
+
+    print_trailing_slash(
+        stdout,
+        entry,
+        config,
+        ls_colors.style_for_indicator(Indicator::Directory),
+    )
+}
+
+// TODO: this function is performance critical and can probably be optimized
+#[cfg(not(unix))]
 fn print_entry_colorized<W: Write>(
     stdout: &mut W,
     entry: &DirEntry,
@@ -146,7 +217,7 @@ fn print_entry_colorized<W: Write>(
             .style_for_indicator(Indicator::Directory)
             .map(Style::to_nu_ansi_term_style)
             .unwrap_or_default();
-        let safe_parent = sanitize_for_term(&parent_str, config.interactive_terminal);
+        let safe_parent = sanitize_for_term(&parent_str, true);
         // We explicitly use prefix/suffix instead of paint so that we can use Sanitized
         write!(
             stdout,
@@ -161,7 +232,7 @@ fn print_entry_colorized<W: Write>(
         .style(ls_colors)
         .map(Style::to_nu_ansi_term_style)
         .unwrap_or_default();
-    let safe_basename = sanitize_for_term(&path_str[offset..], config.interactive_terminal);
+    let safe_basename = sanitize_for_term(&path_str[offset..], true);
     // We explicitly use prefix/suffix instead of paint so that we can use Sanitized
     write!(
         stdout,
@@ -176,9 +247,7 @@ fn print_entry_colorized<W: Write>(
         entry,
         config,
         ls_colors.style_for_indicator(Indicator::Directory),
-    )?;
-
-    Ok(())
+    )
 }
 
 // TODO: this function is performance critical and can probably be optimized

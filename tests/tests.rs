@@ -3050,6 +3050,43 @@ fn test_format_invalid_utf8() {
     );
 }
 
+/// --color with --path-separator escapes non-UTF-8 path bytes and control characters
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn test_color_path_separator_invalid_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let te = TestEnv::new(&["test1"], &[]);
+
+    fs::File::create(
+        te.test_root()
+            .join(OsStr::from_bytes(b"test1/test_\xFEinvalid.txt")),
+    )
+    .unwrap();
+
+    te.assert_output_raw(
+        &["", "test1/", "--color=always", "--path-separator=/"],
+        b"\x1b[1;34mtest1/\x1b[0mtest_\\xFEinvalid.txt\n",
+    );
+
+    te.assert_output_raw(
+        &["", "test1/", "--color=always", "--path-separator=#"],
+        b"\x1b[1;34mtest1#\x1b[0mtest_\\xFEinvalid.txt\n",
+    );
+
+    fs::File::create(
+        te.test_root()
+            .join(OsStr::from_bytes(b"test1/evil\x1B.txt")),
+    )
+    .unwrap();
+
+    te.assert_output_raw(
+        &["evil", "test1/", "--color=always"],
+        b"\x1b[1;34mtest1/\x1b[0mevil\\x1B.txt\n",
+    );
+}
+
 #[test]
 fn test_list_details() {
     let te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);
