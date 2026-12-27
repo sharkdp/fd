@@ -42,6 +42,51 @@ pub fn write_sanitized(f: &mut std::fmt::Formatter<'_>, raw: &str) -> std::fmt::
     Ok(())
 }
 
+#[cfg(unix)]
+fn write_sanitized_str<W: std::io::Write>(out: &mut W, raw: &str) -> std::io::Result<()> {
+    for c in raw.chars() {
+        if needs_escape(c) {
+            let v = c as u32;
+            if v <= 0xFF {
+                write!(out, "\\x{v:02X}")?;
+            } else {
+                write!(out, "\\u{{{v:04X}}}")?;
+            }
+        } else {
+            out.write_all(c.encode_utf8(&mut [0; 4]).as_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+/// Write sanitized raw path bytes, escaping invalid UTF-8 bytes as `\\xNN`.
+#[cfg(unix)]
+pub fn write_sanitized_bytes<W: std::io::Write>(
+    out: &mut W,
+    mut raw: &[u8],
+) -> std::io::Result<()> {
+    while !raw.is_empty() {
+        match std::str::from_utf8(raw) {
+            Ok(valid) => {
+                write_sanitized_str(out, valid)?;
+                break;
+            }
+            Err(err) => {
+                let valid = &raw[..err.valid_up_to()];
+                if !valid.is_empty() {
+                    write_sanitized_str(out, std::str::from_utf8(valid).unwrap())?;
+                }
+                let invalid_len = err.error_len().unwrap_or(raw.len() - err.valid_up_to());
+                for byte in &raw[err.valid_up_to()..err.valid_up_to() + invalid_len] {
+                    write!(out, "\\x{byte:02X}")?;
+                }
+                raw = &raw[err.valid_up_to() + invalid_len..];
+            }
+        }
+    }
+    Ok(())
+}
+
 // TODO: add something to sanitize paths directly instead of as strings.
 
 /// A wrapper type that sanitizes the output to Display
@@ -169,6 +214,14 @@ mod tests {
         ] {
             assert_eq!(sanitize_string(s), s);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn escapes_invalid_utf8_bytes() {
+        let mut out = Vec::new();
+        write_sanitized_bytes(&mut out, b"test_\xFEinvalid\x1B.txt").unwrap();
+        assert_eq!(out, b"test_\\xFEinvalid\\x1B.txt");
     }
 
     #[test]

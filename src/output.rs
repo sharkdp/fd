@@ -8,6 +8,8 @@ use crate::dir_entry::DirEntry;
 use crate::fmt::FormatTemplate;
 use crate::hyperlink::PathUrl;
 use crate::sanitize::sanitize_for_term;
+#[cfg(unix)]
+use crate::sanitize::write_sanitized_bytes;
 
 // TODO: when std::path::SEPARATORS is stabilized, use that.
 // See https://github.com/rust-lang/rust/issues/153106
@@ -115,25 +117,22 @@ fn print_entry_format_base<W: Write>(
 }
 
 #[cfg(unix)]
-fn write_path_bytes_with_separator<W: Write>(
-    stdout: &mut W,
-    path: &[u8],
-    separator: &str,
-) -> io::Result<()> {
-    let separator = separator.as_bytes();
-    let mut start = 0;
-    for (index, &byte) in path.iter().enumerate() {
+fn replace_path_separator_bytes(path: &[u8], new_path_separator: &str) -> Vec<u8> {
+    let separator = new_path_separator.as_bytes();
+    let mut result = Vec::with_capacity(path.len());
+    for &byte in path {
         if byte == b'/' {
-            stdout.write_all(&path[start..index])?;
-            stdout.write_all(separator)?;
-            start = index + 1;
+            result.extend_from_slice(separator);
+        } else {
+            result.push(byte);
         }
     }
-    stdout.write_all(&path[start..])
+    result
 }
 
+// TODO: this function is performance critical and can probably be optimized
 #[cfg(unix)]
-fn print_entry_colorized_raw<W: Write>(
+fn print_entry_colorized<W: Write>(
     stdout: &mut W,
     entry: &DirEntry,
     config: &Config,
@@ -152,17 +151,20 @@ fn print_entry_colorized_raw<W: Write>(
     }
 
     if offset > 0 {
+        let parent_bytes: Cow<'_, [u8]> = if let Some(ref separator) = config.path_separator {
+            Cow::Owned(replace_path_separator_bytes(
+                &path_bytes[..offset],
+                separator,
+            ))
+        } else {
+            Cow::Borrowed(&path_bytes[..offset])
+        };
         let style = ls_colors
             .style_for_indicator(Indicator::Directory)
             .map(Style::to_nu_ansi_term_style)
             .unwrap_or_default();
         write!(stdout, "{}", style.prefix())?;
-        // This branch is only entered when a path separator is configured.
-        write_path_bytes_with_separator(
-            stdout,
-            &path_bytes[..offset],
-            config.path_separator.as_deref().unwrap(),
-        )?;
+        write_sanitized_bytes(stdout, &parent_bytes)?;
         write!(stdout, "{}", style.suffix())?;
     }
 
@@ -171,7 +173,7 @@ fn print_entry_colorized_raw<W: Write>(
         .map(Style::to_nu_ansi_term_style)
         .unwrap_or_default();
     write!(stdout, "{}", style.prefix())?;
-    stdout.write_all(&path_bytes[offset..])?;
+    write_sanitized_bytes(stdout, &path_bytes[offset..])?;
     write!(stdout, "{}", style.suffix())?;
 
     print_trailing_slash(
@@ -183,17 +185,13 @@ fn print_entry_colorized_raw<W: Write>(
 }
 
 // TODO: this function is performance critical and can probably be optimized
+#[cfg(not(unix))]
 fn print_entry_colorized<W: Write>(
     stdout: &mut W,
     entry: &DirEntry,
     config: &Config,
     ls_colors: &LsColors,
 ) -> io::Result<()> {
-    #[cfg(unix)]
-    if !config.interactive_terminal && config.path_separator.is_some() {
-        return print_entry_colorized_raw(stdout, entry, config, ls_colors);
-    }
-
     let mut offset = 0;
     let path = entry.stripped_path(config);
     let path_str = path.to_string_lossy();
@@ -219,7 +217,7 @@ fn print_entry_colorized<W: Write>(
             .style_for_indicator(Indicator::Directory)
             .map(Style::to_nu_ansi_term_style)
             .unwrap_or_default();
-        let safe_parent = sanitize_for_term(&parent_str, config.interactive_terminal);
+        let safe_parent = sanitize_for_term(&parent_str, true);
         // We explicitly use prefix/suffix instead of paint so that we can use Sanitized
         write!(
             stdout,
@@ -234,7 +232,7 @@ fn print_entry_colorized<W: Write>(
         .style(ls_colors)
         .map(Style::to_nu_ansi_term_style)
         .unwrap_or_default();
-    let safe_basename = sanitize_for_term(&path_str[offset..], config.interactive_terminal);
+    let safe_basename = sanitize_for_term(&path_str[offset..], true);
     // We explicitly use prefix/suffix instead of paint so that we can use Sanitized
     write!(
         stdout,
@@ -249,9 +247,7 @@ fn print_entry_colorized<W: Write>(
         entry,
         config,
         ls_colors.style_for_indicator(Indicator::Directory),
-    )?;
-
-    Ok(())
+    )
 }
 
 // TODO: this function is performance critical and can probably be optimized
