@@ -210,22 +210,33 @@ fn print_entry_uncolorized<W: Write>(
 #[cfg(unix)]
 fn write_path_bytes<W: Write>(
     stdout: &mut W,
-    path: &[u8],
+    path: &std::path::Path,
     path_separator: Option<&str>,
 ) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Component;
+
     let Some(separator) = path_separator else {
-        return stdout.write_all(path);
+        return stdout.write_all(path.as_os_str().as_bytes());
     };
     let separator = separator.as_bytes();
-    let mut start = 0;
-    for (index, &byte) in path.iter().enumerate() {
-        if byte == b'/' {
-            stdout.write_all(&path[start..index])?;
-            stdout.write_all(separator)?;
-            start = index + 1;
+    let mut needs_separator = false;
+    for component in path.components() {
+        match component {
+            Component::RootDir => {
+                stdout.write_all(separator)?;
+                needs_separator = false;
+            }
+            _ => {
+                if needs_separator {
+                    stdout.write_all(separator)?;
+                }
+                stdout.write_all(component.as_os_str().as_bytes())?;
+                needs_separator = true;
+            }
         }
     }
-    stdout.write_all(&path[start..])
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -234,18 +245,12 @@ fn print_entry_uncolorized<W: Write>(
     entry: &DirEntry,
     config: &Config,
 ) -> io::Result<()> {
-    use std::os::unix::ffi::OsStrExt;
-
     if config.interactive_terminal {
         print_entry_uncolorized_base(stdout, entry, config)
     } else {
         // Piped output: raw bytes so invalid UTF-8 filenames reach downstream tools intact.
         let path = entry.stripped_path(config);
-        write_path_bytes(
-            stdout,
-            path.as_os_str().as_bytes(),
-            config.path_separator.as_deref(),
-        )?;
+        write_path_bytes(stdout, path, config.path_separator.as_deref())?;
         print_trailing_slash(stdout, entry, config, None)
     }
 }
