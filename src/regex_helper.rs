@@ -36,9 +36,7 @@ impl regex_syntax::ast::Visitor for UppercaseVisitor {
 
         self.0 |= match item {
             ClassSetItem::Literal(literal) => literal.c.is_uppercase(),
-            ClassSetItem::Range(range) => {
-                range.start.c.is_uppercase() || range.end.c.is_uppercase()
-            }
+            ClassSetItem::Range(range) => (range.start.c..=range.end.c).any(char::is_uppercase),
             _ => false,
         };
         Ok(())
