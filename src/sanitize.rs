@@ -123,11 +123,11 @@ mod tests {
     fn preserves_safe_content() {
         for s in [
             "hello.txt",
-            "r\u{e9}sum\u{e9}.pdf",
-            "\u{6587}\u{6863}.txt",
-            "\u{1f980}.rs",
+            "résumé.pdf",
+            "文档.txt",
+            "🦀.rs",
             "a\tb",
-            "a\u{fffd}b",
+            "a\u{FFFD}b",
         ] {
             assert_eq!(sanitize_string(s), s);
         }
