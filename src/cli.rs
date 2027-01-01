@@ -1011,7 +1011,9 @@ fn parse_threads(arg: &str) -> Result<NonZeroUsize, String> {
 }
 
 fn ensure_current_directory_exists(current_directory: &Path) -> anyhow::Result<()> {
-    if filesystem::is_existing_directory(current_directory) {
+    if filesystem::is_existing_directory(current_directory)
+        || filesystem::pwd_env_matches_current_dir()
+    {
         Ok(())
     } else {
         Err(anyhow!(
