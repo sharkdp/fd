@@ -283,6 +283,10 @@ impl<'a, W: Write> ReceiverBuffer<'a, W> {
             self.stream()?;
         }
 
+        if self.config.show_filesystem_errors && !self.config.quiet && self.num_results == 0 {
+            eprintln!("No matches found.");
+        }
+
         if self.config.quiet {
             Err(ExitCode::HasResults(self.num_results > 0))
         } else {
