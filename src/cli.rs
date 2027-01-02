@@ -9,7 +9,6 @@ use clap::{
 };
 #[cfg(feature = "completions")]
 use clap_complete::Shell;
-use normpath::PathExt;
 
 use crate::exec::CommandSet;
 use crate::filesystem;
@@ -752,7 +751,7 @@ impl Opts {
 
     fn normalize_path(&self, path: &Path) -> PathBuf {
         if self.absolute_path {
-            filesystem::absolute_path(path.normalize().unwrap().as_path()).unwrap()
+            filesystem::normalized_absolute_path(path).unwrap()
         } else if path == Path::new("-") {
             // Prefix "-" so the underlying walker treats it as a path.
             // See sharkdp/fd#849.

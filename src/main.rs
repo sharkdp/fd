@@ -294,17 +294,8 @@ fn construct_config(mut opts: Opts) -> Result<Config> {
     let command = extract_command(&mut opts, colored_output)?;
     let has_command = command.is_some();
 
-    let full_path_base = if opts.full_path {
-        Some(env::current_dir().context(
-            "Could not determine current directory. \
-             This is required for --full-path.",
-        )?)
-    } else {
-        None
-    };
-
     Ok(Config {
-        full_path_base,
+        full_path: opts.full_path,
         ignore_hidden: !opts.hidden,
         read_fdignore: !opts.no_ignore,
         read_vcsignore: !(opts.no_ignore || opts.no_ignore_vcs),

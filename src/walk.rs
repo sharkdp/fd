@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::mem;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -18,6 +18,7 @@ use crate::config::Config;
 use crate::dir_entry::DirEntry;
 use crate::exec;
 use crate::exit_codes::{ExitCode, merge_exitcodes};
+use crate::filesystem;
 use crate::output;
 use crate::patterns::Patterns;
 
@@ -438,7 +439,12 @@ impl WorkerState {
     }
 
     /// Spawn the sender threads.
-    fn spawn_senders(&self, walker: WalkParallel, tx: Sender<Batch>) {
+    fn spawn_senders(
+        &self,
+        walker: WalkParallel,
+        tx: Sender<Batch>,
+        full_path_roots: Option<&[(PathBuf, PathBuf)]>,
+    ) {
         walker.run(|| {
             let patterns = &self.patterns;
             let config = &self.config;
@@ -502,7 +508,7 @@ impl WorkerState {
                 // Check the name first, since it doesn't require metadata
                 let entry_path = entry.path();
 
-                let search_str = search_str_for_entry(entry_path, config.full_path_base.as_deref());
+                let search_str = search_str_for_entry(entry_path, entry.depth(), full_path_roots);
 
                 if !patterns.matches_path(&search_str) {
                     return WalkState::Continue;
@@ -603,6 +609,18 @@ impl WorkerState {
         let config = &self.config;
         let walker = self.build_walker(paths)?;
 
+        // With --full-path, match against each search path in the same normalized, absolute
+        // form that --absolute-path uses, so that flag doesn't change the results (#1513).
+        let mut full_path_roots = Vec::new();
+        if config.full_path {
+            for path in paths {
+                let normalized = filesystem::normalized_absolute_path(path)?;
+                if *path != normalized {
+                    full_path_roots.push((path.clone(), normalized));
+                }
+            }
+        }
+
         if config.ls_colors.is_some() && config.is_printing() {
             let quit_flag = Arc::clone(&self.quit_flag);
             let interrupt_flag = Arc::clone(&self.interrupt_flag);
@@ -625,7 +643,8 @@ impl WorkerState {
             let receiver = scope.spawn(|| self.receive(rx));
 
             // Spawn the sender threads.
-            self.spawn_senders(walker, tx);
+            let full_path_roots = config.full_path.then_some(full_path_roots.as_slice());
+            self.spawn_senders(walker, tx, full_path_roots);
 
             receiver.join().unwrap()
         });
@@ -681,18 +700,23 @@ fn broken_symlink_from_err(mut err: ignore::Error) -> Result<DirEntry, ignore::E
     }
 }
 
+/// The string to match the patterns against. With `--full-path`, `full_path_roots` pairs each
+/// search path with its normalized, absolute form, leaving out those already in that form.
 fn search_str_for_entry<'a>(
-    entry_path: &'a std::path::Path,
-    full_path_base: Option<&std::path::Path>,
+    entry_path: &'a Path,
+    depth: Option<usize>,
+    full_path_roots: Option<&[(PathBuf, PathBuf)]>,
 ) -> Cow<'a, OsStr> {
-    if let Some(cwd) = full_path_base {
-        // If full_path_base is some, that means that we need to return
-        // the absolute path
-        if entry_path.is_absolute() {
-            return Cow::Borrowed(entry_path.as_os_str());
+    if let Some(roots) = full_path_roots {
+        // The search path an entry was found under is its ancestor `depth` levels up.
+        if !roots.is_empty()
+            && let Some(root) = depth.and_then(|depth| entry_path.ancestors().nth(depth))
+            && let Some((_, normalized_root)) = roots.iter().find(|(path, _)| path == root)
+        {
+            let rest = entry_path.strip_prefix(root).unwrap_or(entry_path);
+            return Cow::Owned(normalized_root.join(rest).into());
         }
-        let path = entry_path.strip_prefix(".").unwrap_or(entry_path);
-        Cow::Owned(cwd.join(path).into())
+        Cow::Borrowed(entry_path.as_os_str())
     } else {
         match entry_path.file_name() {
             Some(filename) => Cow::Borrowed(filename),
@@ -719,37 +743,48 @@ mod tests {
     use super::search_str_for_entry;
     use std::path::{Path, PathBuf};
 
+    fn full_path(entry: &str, depth: usize, root: &str, normalized_root: &str) -> PathBuf {
+        let roots = [(PathBuf::from(root), PathBuf::from(normalized_root))];
+        let search_str = search_str_for_entry(Path::new(entry), Some(depth), Some(&roots));
+        PathBuf::from(search_str.into_owned())
+    }
+
     #[test]
     fn search_str_for_entry_with_relative_path() {
-        let full_path_base = Some(Path::new("/home/user"));
         assert_eq!(
-            search_str_for_entry(Path::new("foo/bar"), full_path_base),
+            full_path("foo/bar", 1, "foo", "/home/user/foo"),
             PathBuf::from("/home/user/foo/bar")
         );
     }
 
     #[test]
     fn search_str_for_entry_strips_dot_prefix() {
-        let full_path_base = Some(Path::new("/home/user"));
         assert_eq!(
-            search_str_for_entry(Path::new("./foo/bar"), full_path_base),
+            full_path("./foo/bar", 2, ".", "/home/user"),
             PathBuf::from("/home/user/foo/bar")
         );
     }
 
     #[test]
     fn search_str_for_entry_with_absolute_path() {
-        let full_path_base = Some(Path::new("/home/user"));
         assert_eq!(
-            search_str_for_entry(Path::new("/absolute/path"), full_path_base),
+            full_path("/absolute/path", 1, "/absolute", "/absolute"),
             PathBuf::from("/absolute/path")
+        );
+    }
+
+    #[test]
+    fn search_str_for_entry_with_parent_dir() {
+        assert_eq!(
+            full_path("../foo/bar", 2, "..", "/home"),
+            PathBuf::from("/home/foo/bar")
         );
     }
 
     #[test]
     fn search_str_no_base_dir() {
         assert_eq!(
-            search_str_for_entry(Path::new("./foo/bar"), None),
+            search_str_for_entry(Path::new("./foo/bar"), Some(2), None),
             PathBuf::from("bar")
         );
     }
@@ -757,7 +792,7 @@ mod tests {
     #[test]
     fn search_str_no_base_dir_with_plain_relative_path() {
         assert_eq!(
-            search_str_for_entry(Path::new("foo/bar"), None),
+            search_str_for_entry(Path::new("foo/bar"), Some(2), None),
             PathBuf::from("bar")
         );
     }
@@ -765,7 +800,7 @@ mod tests {
     #[test]
     fn search_str_no_base_dir_with_file_in_current_dir() {
         assert_eq!(
-            search_str_for_entry(Path::new("foo"), None),
+            search_str_for_entry(Path::new("foo"), Some(1), None),
             PathBuf::from("foo")
         );
     }
