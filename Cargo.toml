@@ -33,7 +33,6 @@ path = "src/main.rs"
 [dependencies]
 aho-corasick = "1.1"
 nu-ansi-term = "0.50"
-argmax = "0.4.0"
 ignore = "0.4.28"
 regex = "1.12.2"
 regex-syntax = "0.8"
@@ -56,6 +55,9 @@ features = ["suggestions", "color", "wrap_help", "cargo", "derive"]
 version = "0.21"
 default-features = false
 features = ["nu-ansi-term"]
+
+[target.'cfg(not(windows))'.dependencies]
+argmax = "0.4.0"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31.1", default-features = false, features = ["signal", "user", "hostname"] }

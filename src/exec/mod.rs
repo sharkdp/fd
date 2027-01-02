@@ -1,5 +1,6 @@
 mod command;
 mod job;
+mod sys_command;
 
 use std::ffi::OsString;
 use std::io;
@@ -7,8 +8,8 @@ use std::iter;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use self::sys_command::Command;
 use anyhow::{Result, bail};
-use argmax::Command;
 
 use crate::exec::command::OutputBuffer;
 use crate::exit_codes::{ExitCode, merge_exitcodes};

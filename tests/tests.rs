@@ -2144,6 +2144,64 @@ fn test_exec() {
     }
 }
 
+// Find a real MSYS2/Cygwin bash. On some Windows machines (including GitHub's
+// runners) `bash` on PATH is the WSL launcher, which fails when no
+// distribution is installed. The MSYS2/Cygwin argument parser is only
+// exercised by an MSYS2 executable such as Git's bash.
+#[cfg(windows)]
+fn msys2_bash() -> Option<std::path::PathBuf> {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    for var in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+        if let Some(dir) = std::env::var_os(var) {
+            let dir = std::path::PathBuf::from(dir);
+            candidates.push(dir.join("Git").join("bin").join("bash.exe"));
+            candidates.push(dir.join("Git").join("usr").join("bin").join("bash.exe"));
+            candidates.push(
+                dir.join("Programs")
+                    .join("Git")
+                    .join("bin")
+                    .join("bash.exe"),
+            );
+        }
+    }
+    candidates.push(std::path::PathBuf::from("bash"));
+    candidates.into_iter().find(|bash| {
+        std::process::Command::new(bash)
+            .args(["-c", "exit 0"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    })
+}
+
+#[cfg(windows)]
+#[test]
+fn test_exec_preserves_single_quotes_for_msys2_commands() {
+    let Some(bash) = msys2_bash() else {
+        return;
+    };
+    let temp_dir = tempfile::tempdir().unwrap();
+    fs::File::create(temp_dir.path().join("a.foo")).unwrap();
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_fd"))
+        .current_dir(temp_dir.path())
+        .arg("--no-global-ignore-file")
+        .arg("a")
+        .arg("--exec")
+        .arg(&bash)
+        .args(["-c", "echo \"$1\"", "--", "hello'world'"])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "hello'world'"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn test_exec_no_extension_placeholder_keeps_dash_prefix() {
