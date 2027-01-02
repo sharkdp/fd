@@ -3444,6 +3444,15 @@ fn test_sanitize_recursive_link_msg() {
 }
 
 #[test]
+fn test_show_errors_reports_no_matches() {
+    let te = TestEnv::new(&[], &["file.txt"]);
+
+    te.assert_error(&["--show-errors", "missing"], "No matches found.");
+    te.assert_error(&["--verbose", "missing"], "No matches found.");
+    te.assert_error(&["--show-errors", "--quiet", "missing"], "");
+}
+
+#[test]
 fn test_size_symlinks() {
     let mut te = TestEnv::new(&["subdir"], &[]);
 

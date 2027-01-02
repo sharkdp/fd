@@ -623,11 +623,13 @@ pub struct Opts {
     pub quiet: bool,
 
     /// Enable the display of filesystem errors for situations such as
-    /// insufficient permissions or dead symlinks.
+    /// insufficient permissions or dead symlinks, and report when no matches
+    /// are found.
     #[arg(
         long,
+        alias = "verbose",
         hide_short_help = true,
-        help = "Show filesystem errors",
+        help = "Show filesystem errors and no-match messages",
         long_help
     )]
     pub show_errors: bool,
