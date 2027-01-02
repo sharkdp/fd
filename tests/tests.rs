@@ -2059,6 +2059,12 @@ fn format() {
         - d
         - directory_foo",
     );
+
+    te.assert_output(&["a.foo", "--format", "{{{}}}"], "{a.foo}");
+    te.assert_output(
+        &["a.foo", "--format", r#"{{"file":{}}}"#],
+        r#"{"file":a.foo}"#,
+    );
 }
 
 /// Shell script execution (--exec)
