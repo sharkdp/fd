@@ -1,5 +1,8 @@
+#[cfg(not(unix))]
 use std::borrow::Cow;
 use std::io::{self, Write};
+#[cfg(not(unix))]
+use std::path::Path;
 
 use lscolors::{Indicator, LsColors, Style};
 
@@ -7,6 +10,8 @@ use crate::config::Config;
 use crate::dir_entry::DirEntry;
 use crate::fmt::FormatTemplate;
 use crate::hyperlink::PathUrl;
+#[cfg(unix)]
+use crate::sanitize::sanitize_bytes_for_term;
 use crate::sanitize::sanitize_for_term;
 
 // TODO: when std::path::SEPARATORS is stabilized, use that.
@@ -115,26 +120,78 @@ fn print_entry_format_base<W: Write>(
 }
 
 // TODO: this function is performance critical and can probably be optimized
+#[cfg(unix)]
 fn print_entry_colorized<W: Write>(
     stdout: &mut W,
     entry: &DirEntry,
     config: &Config,
     ls_colors: &LsColors,
 ) -> io::Result<()> {
-    let mut offset = 0;
-    let path = entry.stripped_path(config);
-    let path_str = path.to_string_lossy();
+    use std::os::unix::ffi::OsStrExt;
 
-    if let Some(parent) = path.parent() {
-        offset = parent.to_string_lossy().len();
-        for c in path_str[offset..].chars() {
-            if std::path::is_separator(c) {
-                offset += c.len_utf8();
-            } else {
-                break;
-            }
-        }
+    let path = entry.stripped_path(config);
+    let bytes = path.as_os_str().as_bytes();
+
+    // The displayed path is the parent directory (styled as a directory)
+    // followed by the file name (styled according to the file itself).
+    let (parent_bytes, file_bytes) = match path.file_name() {
+        Some(file_name) => bytes.split_at(bytes.len() - file_name.as_bytes().len()),
+        None => (&bytes[..0], bytes),
+    };
+
+    if !parent_bytes.is_empty() {
+        let parent_str = sanitize_bytes_for_term(parent_bytes).to_string();
+        let parent_str = match config.path_separator {
+            Some(ref separator) => replace_path_separator(&parent_str, separator),
+            None => parent_str,
+        };
+
+        let style = ls_colors
+            .style_for_indicator(Indicator::Directory)
+            .map(Style::to_nu_ansi_term_style)
+            .unwrap_or_default();
+        // We explicitly use prefix/suffix instead of paint so that we can use Sanitized
+        write!(stdout, "{}{}{}", style.prefix(), parent_str, style.suffix())?;
     }
+
+    let style = entry
+        .style(ls_colors)
+        .map(Style::to_nu_ansi_term_style)
+        .unwrap_or_default();
+    // We explicitly use prefix/suffix instead of paint so that we can use Sanitized
+    write!(
+        stdout,
+        "{}{}{}",
+        style.prefix(),
+        sanitize_bytes_for_term(file_bytes),
+        style.suffix()
+    )?;
+
+    print_trailing_slash(
+        stdout,
+        entry,
+        config,
+        ls_colors.style_for_indicator(Indicator::Directory),
+    )
+}
+
+// TODO: this function is performance critical and can probably be optimized
+#[cfg(not(unix))]
+fn print_entry_colorized<W: Write>(
+    stdout: &mut W,
+    entry: &DirEntry,
+    config: &Config,
+    ls_colors: &LsColors,
+) -> io::Result<()> {
+    let path = entry.stripped_path(config);
+    let path_str = sanitize_path_for_color(path);
+
+    // The displayed path is the parent directory (styled as a directory)
+    // followed by the file name (styled according to the file itself).
+    let offset = match path.file_name() {
+        Some(file_name) => path_str.len() - sanitize_path_for_color(Path::new(file_name)).len(),
+        None => 0,
+    };
 
     if offset > 0 {
         let mut parent_str = Cow::from(&path_str[..offset]);
@@ -146,28 +203,20 @@ fn print_entry_colorized<W: Write>(
             .style_for_indicator(Indicator::Directory)
             .map(Style::to_nu_ansi_term_style)
             .unwrap_or_default();
-        let safe_parent = sanitize_for_term(&parent_str, config.interactive_terminal);
         // We explicitly use prefix/suffix instead of paint so that we can use Sanitized
-        write!(
-            stdout,
-            "{}{}{}",
-            style.prefix(),
-            safe_parent,
-            style.suffix()
-        )?;
+        write!(stdout, "{}{}{}", style.prefix(), parent_str, style.suffix())?;
     }
 
     let style = entry
         .style(ls_colors)
         .map(Style::to_nu_ansi_term_style)
         .unwrap_or_default();
-    let safe_basename = sanitize_for_term(&path_str[offset..], config.interactive_terminal);
     // We explicitly use prefix/suffix instead of paint so that we can use Sanitized
     write!(
         stdout,
         "{}{}{}",
         style.prefix(),
-        safe_basename,
+        &path_str[offset..],
         style.suffix()
     )?;
 
@@ -176,9 +225,14 @@ fn print_entry_colorized<W: Write>(
         entry,
         config,
         ls_colors.style_for_indicator(Indicator::Directory),
-    )?;
+    )
+}
 
-    Ok(())
+/// Sanitize a path for colorized output. On unix, invalid UTF-8 bytes are
+/// escaped rather than replaced with U+FFFD.
+#[cfg(not(unix))]
+fn sanitize_path_for_color(path: &Path) -> Cow<'_, str> {
+    Cow::Owned(sanitize_for_term(&path.to_string_lossy(), true).to_string())
 }
 
 // TODO: this function is performance critical and can probably be optimized

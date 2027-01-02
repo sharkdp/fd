@@ -23,26 +23,42 @@ fn needs_escape(c: char) -> bool {
         )
 }
 
+/// Write the escaped form of `c` to `f`.
+fn write_escaped_char<W: Write>(f: &mut W, c: char) -> std::fmt::Result {
+    let v = c as u32;
+    if v <= 0xFF {
+        write!(f, "\\x{v:02X}")
+    } else {
+        write!(f, "\\u{{{v:04X}}}")
+    }
+}
+
 /// Write the sanitized contents of `raw` to `f`.
-pub fn write_sanitized(f: &mut std::fmt::Formatter<'_>, raw: &str) -> std::fmt::Result {
+///
+/// Valid UTF-8 chunks have control and format characters escaped; bytes that
+/// are not valid UTF-8 are escaped as `\xNN`.
+fn write_sanitized_bytes<W: Write>(f: &mut W, raw: &[u8]) -> std::fmt::Result {
     // Would it be faster to do a pass to see if we don't need an escape and write
     // the whole string first? Maybe with a faster check just for non-control ASCII?
-    for c in raw.chars() {
-        if needs_escape(c) {
-            let v = c as u32;
-            if v <= 0xFF {
-                write!(f, "\\x{v:02X}")?;
+    for chunk in raw.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            if needs_escape(c) {
+                write_escaped_char(f, c)?;
             } else {
-                write!(f, "\\u{{{v:04X}}}")?;
+                f.write_char(c)?;
             }
-        } else {
-            f.write_char(c)?;
+        }
+        for byte in chunk.invalid() {
+            write!(f, "\\x{byte:02X}")?;
         }
     }
     Ok(())
 }
 
-// TODO: add something to sanitize paths directly instead of as strings.
+/// Write the sanitized contents of `raw` to `f`.
+pub fn write_sanitized<W: Write>(f: &mut W, raw: &str) -> std::fmt::Result {
+    write_sanitized_bytes(f, raw.as_bytes())
+}
 
 /// A wrapper type that sanitizes the output to Display
 pub(crate) struct SanitizedStr<'a> {
@@ -69,6 +85,26 @@ pub fn sanitize_for_term(raw: &str, is_terminal: bool) -> SanitizedStr<'_> {
         raw,
         is_safe: !is_terminal,
     }
+}
+
+/// A wrapper type that sanitizes raw path bytes for terminal display.
+pub(crate) struct SanitizedBytes<'a> {
+    raw: &'a [u8],
+}
+
+impl Display for SanitizedBytes<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        write_sanitized_bytes(f, self.raw)
+    }
+}
+
+/// Sanitize path bytes for display. Control and format characters are
+/// escaped as in [`write_sanitized`]; bytes that are not valid UTF-8 are
+/// escaped as `\xNN` instead of being replaced with U+FFFD, so the output
+/// still identifies the file.
+#[cfg(unix)]
+pub fn sanitize_bytes_for_term(raw: &[u8]) -> SanitizedBytes<'_> {
+    SanitizedBytes { raw }
 }
 
 #[cfg(test)]
@@ -179,5 +215,22 @@ mod tests {
         assert_eq!(out, attack);
         // TTY context: escapes apply.
         assert_eq!(sanitize_for_term(attack, true).to_string(), "x\\x1By");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sanitize_bytes_escapes_non_utf8_and_controls() {
+        let sanitize = |raw: &[u8]| sanitize_bytes_for_term(raw).to_string();
+
+        assert_eq!(
+            sanitize(b"test1/test_\xFEinvalid.txt"),
+            "test1/test_\\xFEinvalid.txt"
+        );
+        assert_eq!(sanitize(b"a\x1b.txt"), "a\\x1B.txt");
+        assert_eq!(sanitize("stra\u{202E}ng".as_bytes()), "stra\\u{202E}ng");
+        // Incomplete multi-byte sequence at the end.
+        assert_eq!(sanitize(b"a\xE2\x82"), "a\\xE2\\x82");
+        // Valid UTF-8 with nothing to escape passes through unchanged.
+        assert_eq!(sanitize(b"plain.txt"), "plain.txt");
     }
 }
