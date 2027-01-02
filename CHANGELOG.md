@@ -2,6 +2,7 @@
 
 ## Features
 - Allow `--strip-cwd-prefix` with explicit search paths, see #2113 (@pederbe)
+- Add `--type leafdir` to find directories without subdirectories, see #1844 (@IshanKale)
 
 ## Bugfixes
 - Preserve raw path bytes in piped output when `--path-separator` is used, so non-UTF-8 filenames are not replaced with U+FFFD, see #2271 (@DawnofGenX)
