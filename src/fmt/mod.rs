@@ -73,7 +73,13 @@ impl FormatTemplate {
                     buf += &remaining[..m.start() + BRACE_LEN];
                     remaining = &remaining[m.end()..];
                 }
-                id if !remaining[m.end()..].starts_with('}') => {
+                id if remaining[m.end()..]
+                    .bytes()
+                    .take_while(|&b| b == b'}')
+                    .count()
+                    % 2
+                    == 0 =>
+                {
                     buf += &remaining[..m.start()];
                     if !buf.is_empty() {
                         tokens.push(Token::Text(std::mem::take(&mut buf)));
@@ -276,6 +282,37 @@ mod fmt_tests {
             parent=a/folder \
             noExt=a/folder/file \
             basenameNoExt=file }"
+        );
+    }
+
+    #[test]
+    fn placeholders_followed_by_escaped_closing_braces() {
+        use Token::*;
+
+        assert_eq!(
+            FormatTemplate::parse("{{{}}}"),
+            FormatTemplate::Tokens(vec![Text("{".into()), Placeholder, Text("}".into())])
+        );
+        assert_eq!(
+            FormatTemplate::parse(r#"{{"file":{}}}"#).generate("a.foo", Some("/")),
+            OsString::from(r#"{"file":a.foo}"#)
+        );
+        assert_eq!(
+            FormatTemplate::parse("{{{/}}}").generate("dir/a.foo", Some("/")),
+            OsString::from("{a.foo}")
+        );
+        assert_eq!(
+            FormatTemplate::parse("{{{{{}}}}}").generate("a.foo", Some("/")),
+            OsString::from("{{a.foo}}")
+        );
+        // Odd trailing `}` still escapes the placeholder's closing brace
+        assert_eq!(
+            FormatTemplate::parse("{.}}"),
+            FormatTemplate::Text("{.}".into())
+        );
+        assert_eq!(
+            FormatTemplate::parse("{.}}}}"),
+            FormatTemplate::Text("{.}}".into())
         );
     }
 }
