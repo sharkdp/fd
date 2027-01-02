@@ -2,6 +2,7 @@
 
 ## Features
 - Allow `--strip-cwd-prefix` with explicit search paths, see #2113 (@pederbe)
+- Add `--ctime-within` and `--ctime-before` options to filter by file status change time (ctime) on Unix, see #1437 (@TheNetherWatcher)
 
 ## Bugfixes
 - Preserve raw path bytes in piped output when `--path-separator` is used, so non-UTF-8 filenames are not replaced with U+FFFD, see #2271 (@DawnofGenX)
