@@ -2,6 +2,7 @@
 
 ## Features
 - Allow `--strip-cwd-prefix` with explicit search paths, see #2113 (@pederbe)
+- Add `--pcre` flag which allows full perl-compatible regular expressions, including lookaheads and lookbehinds. Requires compiling with "pcre" feature enabled. See #399.
 
 ## Bugfixes
 - Preserve raw path bytes in piped output when `--path-separator` is used, so non-UTF-8 filenames are not replaced with U+FFFD, see #2271 (@DawnofGenX)

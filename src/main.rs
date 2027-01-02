@@ -224,6 +224,10 @@ fn ensure_single_search_pattern_is_not_a_path(pattern: &str) -> Result<()> {
 }
 
 fn determine_pattern_type(opts: &Opts) -> PatternType {
+    #[cfg(feature = "pcre")]
+    if opts.pcre {
+        return PatternType::Pcre;
+    }
     if opts.glob {
         PatternType::Glob
     } else if opts.exact {

@@ -512,6 +512,22 @@ fn test_regex_searches() {
     );
 }
 
+#[cfg(feature = "pcre")]
+#[test]
+fn test_pcre() {
+    let te = TestEnv::new(&[], &["foo", "faa", "coo", "~bar", "bar.txt"]);
+
+    te.assert_output(
+        &["--pcre", r"f(.)\1"],
+        "foo
+        faa",
+    );
+
+    te.assert_output(&["--pcre", r"(?<!~)bar"], "bar.txt");
+
+    te.assert_output(&["--pcre", r"bar(?!.)"], "~bar");
+}
+
 /// Smart case
 #[test]
 fn test_smart_case() {
