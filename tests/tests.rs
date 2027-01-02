@@ -131,6 +131,14 @@ fn test_and_basic() {
 fn test_and_empty_pattern() {
     let te = TestEnv::new(DEFAULT_DIRS, AND_EXTRA_FILES);
     te.assert_output(&["Foo", "--and", "2", "--and", ""], "one/two/C.Foo2");
+    te.assert_output(
+        &["--glob", "*Foo*", "--and", "*2", "--and", ""],
+        "one/two/C.Foo2",
+    );
+    te.assert_output(
+        &["--glob", "", "--and", "*Foo*", "--and", "*2"],
+        "one/two/C.Foo2",
+    );
 }
 
 #[test]
